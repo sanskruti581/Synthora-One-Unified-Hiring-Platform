@@ -28,9 +28,9 @@ export default function Navbar() {
           isScrolled ? "shadow-[0_20px_55px_rgba(15,23,42,.12)]" : ""
         }`}
       >
-        <Link to="/" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="flex min-w-0 items-center gap-2" aria-label="Synthora.AI home">
+        <Link to="/" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="flex min-w-0 items-center gap-2" aria-label="SynthoraOne home">
           <img src={logo} alt="" className="h-10 w-10 shrink-0" loading="eager" />
-          <span className="truncate text-lg font-bold tracking-normal text-synthora-text sm:text-xl">Synthora.AI</span>
+          <span className="truncate text-lg font-bold tracking-normal text-synthora-text sm:text-xl">SynthoraOne</span>
         </Link>
 
         <div className="hidden items-center justify-center gap-7 lg:flex">

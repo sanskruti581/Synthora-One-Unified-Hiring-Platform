@@ -14,9 +14,9 @@ export default function Footer() {
     <footer className="bg-transparent px-5 pb-8 sm:px-8 lg:px-16 xl:px-[140px]">
       <div className="mx-auto max-w-[1440px] rounded-xl border border-synthora-border bg-white p-6 shadow-[0_18px_50px_rgba(15,23,42,.05)] sm:p-8 lg:p-12">
         <div>
-            <Link to="/" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="inline-flex items-center gap-3" aria-label="Synthora.AI home">
+            <Link to="/" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="inline-flex items-center gap-3" aria-label="SynthoraOne home">
               <img src={logo} alt="" className="h-11 w-11" loading="lazy" />
-              <span className="text-2xl font-bold text-synthora-text">Synthora.AI</span>
+              <span className="text-2xl font-bold text-synthora-text">SynthoraOne</span>
             </Link>
             <p className="mt-5 max-w-xl text-base font-normal leading-7 text-synthora-muted">
               Premium AI recruitment automation for teams that need faster screening, consistent interviews, and

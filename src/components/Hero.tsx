@@ -13,7 +13,7 @@ export default function Hero() {
     <section className="relative isolate flex min-h-[760px] items-center overflow-hidden bg-sky-50 pt-24 pb-16 md:min-h-[800px] md:pt-28" id="solutions">
       <img
         src={heroImage}
-        alt="Recruitment professional using Synthora.AI"
+        alt="Recruitment professional using SynthoraOne"
         className="absolute inset-y-0 right-0 -z-20 h-full w-[96%] object-contain object-right md:w-[78%]"
         fetchPriority="high"
       />
