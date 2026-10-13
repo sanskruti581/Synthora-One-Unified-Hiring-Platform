@@ -10,21 +10,25 @@ const router = Router();
 
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, username, password } = req.body;
+    const loginIdentifier = String(email || username || "").trim().toLowerCase();
 
-    if (!email || !password) {
-      return res.status(400).json({ message: "Email and password are required" });
+    if (!loginIdentifier || !password) {
+      return res.status(400).json({ message: "Email or username and password are required" });
     }
 
-    const normalizedEmail = String(email).trim().toLowerCase();
-    const company = await Company.findOne({ email: normalizedEmail });
+    const company = await Company.findOne({
+      $or: [{ email: loginIdentifier }, { username: loginIdentifier }],
+      accountStatus: { $ne: "Inactive" },
+    });
 
     if (company && (await bcrypt.compare(password, company.passwordHash))) {
       const token = jwt.sign({ id: company._id, userType: "company" }, process.env.JWT_SECRET || "dev-secret", { expiresIn: "7d" });
       return res.json({ userType: "company", token });
     }
 
-    const student = await Student.findOne({ email: normalizedEmail }).sort({ createdAt: -1 });
+    const escapedIdentifier = loginIdentifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const student = await Student.findOne({ email: new RegExp(`^${escapedIdentifier}$`, "i") }).sort({ createdAt: -1 });
 
     if (student && (await bcrypt.compare(password, student.passwordHash))) {
       const drive = await HiringDrive.findById(student.drive);

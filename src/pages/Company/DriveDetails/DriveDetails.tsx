@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Download, Mail, RefreshCw, MessageSquare, UserCheck, CalendarClock, Code2, X, ClipboardList, type LucideIcon } from "lucide-react";
 import DashboardLayout from "../../../layouts/DashboardLayout";
@@ -13,6 +13,10 @@ import {
   inviteForHRInterview,
   resendCodingInvitation,
   setCandidateFinalDecision,
+  verifyDriveStudentResult,
+  getDriveStudentHistory,
+  downloadDriveStudentReport,
+  getDriveSimulationPreview,
   updateDriveSchedule,
   updateDriveCodingConfig,
   type CodingQuestionInput,
@@ -40,11 +44,17 @@ export default function DriveDetails() {
   const [drive, setDrive] = useState<HiringDrive | null>(null);
   const [stats, setStats] = useState<DriveStats>(emptyStats);
   const [students, setStudents] = useState<DriveStudent[]>([]);
+  const [simulationPreview, setSimulationPreview] = useState<Awaited<ReturnType<typeof getDriveSimulationPreview>>["data"] | null>(null);
   const [filter, setFilter] = useState<(typeof filters)[number]>("All Students");
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [selectedStudentForOral, setSelectedStudentForOral] = useState<{ id: string; name: string } | null>(null);
   const [selectedStudentForHR, setSelectedStudentForHR] = useState<{ id: string; name: string } | null>(null);
+  const [resultStudent, setResultStudent] = useState<{ id: string; name: string } | null>(null);
+  const [resultRound, setResultRound] = useState("Aptitude");
+  const [resultScore, setResultScore] = useState("");
+  const [resultError, setResultError] = useState("");
+  const [studentHistory, setStudentHistory] = useState<Awaited<ReturnType<typeof getDriveStudentHistory>>["data"] | null>(null);
   const [invitingStudentId, setInvitingStudentId] = useState<string | null>(null);
   const [codingQuestions, setCodingQuestions] = useState<CodingQuestionInput[]>([]);
 
@@ -74,6 +84,7 @@ export default function DriveDetails() {
     setStats(response.data.stats);
     setStudents(response.data.students);
     setCodingQuestions(response.data.codingQuestions || []);
+    getDriveSimulationPreview(driveId).then((preview) => setSimulationPreview(preview.data)).catch(() => setSimulationPreview(null));
   };
 
   useEffect(() => {
@@ -99,13 +110,11 @@ export default function DriveDetails() {
     return students.filter((student) => student.result === filter);
   }, [filter, students]);
 
-  const emailsAccepted = useMemo(() => students.filter((student) => student.emailSent).length, [students]);
   const loggedInStudents = useMemo(() => students.filter((student) => student.assessmentStatus === "Logged In").length, [students]);
   const startedStudents = useMemo(() => students.filter((student) => student.assessmentStatus === "Started").length, [students]);
   const waitingStudents = loggedInStudents;
-  const completedStudents = useMemo(() => students.filter((student) => student.assessmentStatus === "Completed").length, [students]);
-  const qualifiedStudents = useMemo(() => students.filter((student) => student.result === "Qualified").length, [students]);
   const rejectedStudents = useMemo(() => students.filter((student) => student.result === "Rejected").length, [students]);
+  const aptitudeStats = stats.roundStatistics?.Aptitude;
 
   const handleReminder = async () => {
     setMessage("");
@@ -114,15 +123,17 @@ export default function DriveDetails() {
     await loadDetails();
   };
 
-  const handleDownload = async (type: "jd" | "students-file" | "qualified" | "results" | "report") => {
+  const handleDownload = async (type: "jd" | "students-file" | "qualified" | "results" | "excel" | "report") => {
     const fallbackName = `${drive?.driveName ?? "drive"}-${type}`;
     const filename =
       type === "jd"
         ? drive?.jobDescriptionFile?.originalName ?? "job-description"
         : type === "students-file"
           ? drive?.studentFile?.originalName ?? "students"
-          : type === "report"
+            : type === "report"
             ? `${fallbackName}.pdf`
+            : type === "excel"
+              ? `${fallbackName}.xls`
             : `${fallbackName}.csv`;
 
     await downloadDriveFile(driveId, type, filename);
@@ -195,6 +206,32 @@ export default function DriveDetails() {
       await loadDetails();
     } finally {
       setInvitingStudentId(null);
+    }
+  };
+
+  const handleVerifyResult = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!resultStudent || !drive) return;
+    const maxScore = drive.roundDefinitions?.find((round) => round.name === resultRound)?.maxMarks
+      ?? (resultRound === "Aptitude" ? 30 : resultRound === "Coding" ? 50 : 10);
+    try {
+      setResultError("");
+      await verifyDriveStudentResult(driveId, resultStudent.id, resultRound, Number(resultScore), maxScore);
+      setMessage(`Verified ${resultRound} result for ${resultStudent.name}.`);
+      setResultStudent(null);
+      await loadDetails();
+    } catch (error: unknown) {
+      const errorMessage = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setResultError(errorMessage || "Unable to save this verified score.");
+    }
+  };
+
+  const openStudentHistory = async (student: DriveStudent) => {
+    try {
+      const response = await getDriveStudentHistory(driveId, student._id);
+      setStudentHistory(response.data);
+    } catch {
+      setMessage("Unable to load this student's assessment history.");
     }
   };
 
@@ -342,6 +379,10 @@ export default function DriveDetails() {
         <section className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur">
           <div className="grid gap-4 lg:grid-cols-3">
             <Detail label="Job Role" value={drive.jobRole} />
+            {drive.driveType ? <Detail label="Drive Type" value={drive.driveType} /> : null}
+            {drive.collegeName ? <Detail label="College" value={drive.collegeName} /> : null}
+            {drive.location ? <Detail label="Location" value={drive.location} /> : null}
+            <Detail label="Registered Students" value={String(drive.totalStudents ?? students.length)} />
             <Detail label="Status" value={drive.status} />
             <div className="rounded-xl bg-blue-50/70 p-4 relative group">
               <div className="flex items-center justify-between">
@@ -384,7 +425,8 @@ export default function DriveDetails() {
             <ActionButton label="Download Uploaded Excel" icon={Download} onClick={() => handleDownload("students-file")} />
             <ActionButton label="Send Reminder Email" icon={Mail} onClick={handleReminder} />
             <ActionButton label="Download Final Qualified Students" icon={Download} onClick={() => handleDownload("qualified")} />
-            <ActionButton label="Download Result Excel" icon={Download} onClick={() => handleDownload("results")} />
+            <ActionButton label="Download Results CSV" icon={Download} onClick={() => handleDownload("results")} />
+            <ActionButton label="Download Result Excel" icon={Download} onClick={() => handleDownload("excel")} />
             <ActionButton label="Download PDF Report" icon={Download} onClick={() => handleDownload("report")} />
             <ActionButton label="View Results" icon={RefreshCw} onClick={loadDetails} />
           </div>
@@ -392,17 +434,81 @@ export default function DriveDetails() {
 
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <Stat label="Total Students" value={stats.studentsInvited} />
-          <Stat label="Emails Accepted by Provider" value={emailsAccepted} />
-          <Stat label="Logged In" value={loggedInStudents} />
-          <Stat label="Waiting" value={waitingStudents} />
-          <Stat label="Assessment Started" value={startedStudents} />
-          <Stat label="Assessment Completed" value={completedStudents} />
-          <Stat label="Qualified Students" value={qualifiedStudents} />
-          <Stat label="Rejected Students" value={rejectedStudents} />
-          <Stat label="Average Score" value={stats.averageScore} />
-          <Stat label="Highest Score" value={stats.highestScore} />
-          <Stat label="Lowest Score" value={stats.lowestScore} />
-          <Stat label="Qualified / Rejected" value={`${stats.qualifiedStudents} / ${stats.rejectedStudents}`} />
+          <Stat label="Candidate Records" value={stats.studentsInvited} />
+          {loggedInStudents > 0 ? <Stat label="Candidates with Activity" value={loggedInStudents} /> : null}
+          {waitingStudents > 0 ? <Stat label="Waiting" value={waitingStudents} /> : null}
+          {startedStudents > 0 ? <Stat label="Assessment Started" value={startedStudents} /> : null}
+          {aptitudeStats?.passed ? <Stat label="Aptitude Passed" value={aptitudeStats.passed} /> : null}
+          {aptitudeStats?.failed ? <Stat label="Aptitude Failed" value={aptitudeStats.failed} /> : null}
+          {aptitudeStats && aptitudeStats.passed + aptitudeStats.failed > 0 ? <Stat label="Aptitude Scores Recorded" value={aptitudeStats.passed + aptitudeStats.failed} /> : null}
+          {rejectedStudents > 0 ? <Stat label="Rejected Students" value={rejectedStudents} /> : null}
+          {stats.averageScore > 0 ? <Stat label="Average Score" value={stats.averageScore} /> : null}
+          {stats.highestScore > 0 ? <Stat label="Highest Score" value={stats.highestScore} /> : null}
+          {stats.lowestScore > 0 ? <Stat label="Lowest Score" value={stats.lowestScore} /> : null}
+        </section>
+
+        {simulationPreview?.students.length ? <section className="rounded-xl border-2 border-amber-300 bg-amber-50/80 p-5 shadow-sm">
+          <div className="mt-4 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+            <div><h2 className="text-lg font-extrabold text-synthora-text">Simulated Round Results</h2><p className="text-sm text-synthora-muted">All 25 records show attempts in three rounds; 17 pass and 8 fail.</p></div>
+            <span className="text-xs font-bold text-amber-800">Simulated</span>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <Stat label="Simulated Attempts" value={simulationPreview.stats.attempted} />
+            <Stat label="Simulated Pass" value={simulationPreview.stats.passed} />
+            <Stat label="Simulated Fail" value={simulationPreview.stats.failed} />
+            <Stat label="Average Round Score" value={simulationPreview.stats.averageRoundScore} />
+            <Stat label="Highest / Lowest" value={`${simulationPreview.stats.highestRoundScore} / ${simulationPreview.stats.lowestRoundScore}`} />
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-3">
+            {drive.rounds.map((roundName) => {
+              const result = simulationPreview.stats.roundStatistics[roundName];
+              const title = drive.roundDefinitions?.find((round) => round.name === roundName)?.displayName || roundName;
+              return <article key={roundName} className="rounded-xl border border-amber-200 bg-white p-4">
+                <h3 className="font-extrabold text-slate-800">{title}</h3>
+                <p className="mt-2 text-sm text-emerald-700">Passed: {result?.passed ?? 0} ({result?.passPercentage ?? 0}%)</p>
+                <p className="text-sm text-rose-700">Failed: {result?.failed ?? 0} ({result?.failurePercentage ?? 0}%)</p>
+                <p className="text-sm text-slate-600">Attempted: {result?.attempted ?? 0}</p>
+              </article>;
+            })}
+          </div>
+          <div className="mt-4 overflow-x-auto rounded-xl border border-amber-200 bg-white">
+            <table className="min-w-[950px] w-full text-left text-sm">
+              <thead className="bg-amber-100/70 text-xs uppercase text-slate-600"><tr><th className="px-3 py-2">Student</th><th className="px-3 py-2">Aptitude (cutoff 15/30)</th><th className="px-3 py-2">Coding (cutoff 25/50)</th><th className="px-3 py-2">Interview (cutoff 5/10)</th><th className="px-3 py-2">Simulated Final</th><th className="px-3 py-2">Answers</th></tr></thead>
+              <tbody className="divide-y divide-amber-100">
+                {simulationPreview.students.map((student, index) => (
+                  <tr key={`${student.email}-${index}`} className="align-top">
+                    <td className="px-3 py-3"><b>{student.name}</b><div className="text-xs text-slate-500">{student.email}</div></td>
+                    {(["Aptitude", "Coding", "Technical Oral"] as const).map((roundName) => {
+                      const round = student.rounds.find((item) => item.roundName === roundName);
+                      return <td key={roundName} className="px-3 py-3"><span className="font-bold">{round?.score ?? "-"}/{round?.maxScore ?? "-"}</span><div className={round?.passed ? "text-xs font-bold text-emerald-700" : "text-xs font-bold text-rose-700"}>{round?.passed ? "Pass" : "Fail"} · cutoff {round?.cutoff}</div></td>;
+                    })}
+                    <td className="px-3 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${student.finalStatus === "Pass" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>Simulated {student.finalStatus}</span></td>
+                    <td className="px-3 py-3"><details><summary className="cursor-pointer font-bold text-synthora-blue">View sample answers</summary><div className="mt-2 max-h-96 min-w-[500px] space-y-3 overflow-auto text-xs">
+                      {student.rounds.map((round) => <section key={round.roundName} className="rounded-lg bg-slate-50 p-3"><h4 className="mb-2 font-extrabold">{round.roundName} — simulated answers</h4>{round.answers.map((answer, answerIndex) => <article key={answerIndex} className="mb-2 border-b border-slate-200 pb-2 last:border-0">
+                        {typeof answer.questionNumber === "number" ? <><p><b>Q{String(answer.questionNumber)}.</b> {String(answer.question || "")}</p><p>Chosen: {String(answer.selectedAnswer || "")} · Key: {String(answer.correctAnswer || "")} · {answer.isCorrect ? "Correct" : "Incorrect"}</p></> : <><p><b>{String(answer.question || "")}</b></p><pre className="mt-1 whitespace-pre-wrap">{String(answer.sourceCode || answer.submittedAnswer || "")}</pre>{answer.executionStatus ? <p>{String(answer.executionStatus)}</p> : null}</>}
+                      </article>)}</section>)}
+                    </div></details></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section> : null}
+
+        <section className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-sm">
+          <h2 className="text-lg font-extrabold text-synthora-text">Round Results</h2>
+          <div className="mt-4 grid gap-3 md:grid-cols-3">
+            {drive.rounds.map((roundName) => {
+              const result = stats.roundStatistics?.[roundName] || { passed: 0, failed: 0, pending: students.length, passPercentage: 0, failurePercentage: 0 };
+              const evaluated = result.passed + result.failed;
+              const label = drive.roundDefinitions?.find((round) => round.name === roundName)?.displayName || roundName;
+              return <article key={roundName} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="font-extrabold text-slate-800">{label}</h3>
+                {evaluated ? <><p className="mt-2 text-sm text-emerald-700">Passed: {result.passed} ({result.passPercentage}%)</p><p className="text-sm text-rose-700">Failed: {result.failed} ({result.failurePercentage}%)</p></> : <p className="mt-2 text-sm font-semibold text-slate-600">Not submitted</p>}
+                {result.pending > 0 ? <p className="text-sm text-slate-500">Awaiting scores: {result.pending}</p> : null}
+              </article>;
+            })}
+          </div>
         </section>
 
         <section className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur">
@@ -508,7 +614,7 @@ export default function DriveDetails() {
                           {student.aptitudeMaxScore != null ? <span className="text-synthora-muted font-normal">/{student.aptitudeMaxScore}</span> : null}
                         </span>
                       ) : student.assessmentStatus === "Completed" ? (
-                        <span className="text-synthora-muted">0</span>
+                        <span className="text-synthora-muted">—</span>
                       ) : "-"}
                     </td>
 
@@ -544,21 +650,21 @@ export default function DriveDetails() {
                           <span>{student.codingScore}</span>
                           <span className="ml-1.5 text-[10px] font-extrabold text-slate-500">{student.codingRoundStatus || ""}</span>
                         </div>
-                      ) : student.codingRoundStatus || "-"}
+                      ) : "Not submitted"}
                     </td>
 
                     {/* Technical oral score */}
                     <td className="px-4 py-3">
                       {student.technicalOralScore != null ? (
                         <div>
-                          <span className="font-bold text-sky-600">{student.technicalOralScore}/100</span>
+                          <span className="font-bold text-sky-600">{student.technicalOralScore}/{drive.roundDefinitions?.find((round) => round.name === "Technical Oral")?.maxMarks ?? 100}</span>
                           <span className={`ml-1.5 text-[10px] font-extrabold ${
                             student.technicalOralPassed ? "text-emerald-600" : "text-rose-600"
                           }`}>
                             {student.technicalOralPassed ? "✓ Pass" : "✗ Fail"}
                           </span>
                         </div>
-                      ) : "-"}
+                      ) : "Not submitted"}
                     </td>
 
                     {/* HR score */}
@@ -573,7 +679,7 @@ export default function DriveDetails() {
                           </span>
                         </div>
                       ) : (
-                        <span className="text-xs text-slate-400">{student.hrStatus || "-"}</span>
+                        <span className="text-xs text-slate-400">{drive.rounds.includes("HR") ? "Not submitted" : "Not configured"}</span>
                       )}
                     </td>
 
@@ -588,7 +694,7 @@ export default function DriveDetails() {
                           ))}
                         </div>
                       ) : (
-                        <span className="text-slate-400">0</span>
+                        <span className="text-slate-400">—</span>
                       )}
                     </td>
 
@@ -600,13 +706,27 @@ export default function DriveDetails() {
                         student.result === "Rejected" ? "bg-rose-50 text-rose-600" :
                         "bg-slate-100 text-slate-600"
                       }`}>
-                        {student.finalSelectionStatus || student.result}
+                        {(student.finalSelectionStatus || student.result) === "Pending" ? "Not final" : student.finalSelectionStatus || student.result}
                       </span>
                     </td>
 
                     {/* Actions */}
                     <td className="px-4 py-3">
                       <div className="flex flex-col gap-1.5">
+                        <button type="button" onClick={() => void openStudentHistory(student)} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-200">Assessment History</button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const firstRound = drive?.rounds.find((round) => ["Aptitude", "Coding", "Technical Oral"].includes(round)) || "Aptitude";
+                            setResultRound(firstRound);
+                            setResultScore("");
+                            setResultError("");
+                            setResultStudent({ id: student._id, name: student.studentName || student.email });
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-700 transition hover:bg-violet-100"
+                        >
+                          Enter / Verify Score
+                        </button>
                         {student.codingEmailStatus === "failed" && student.codingRoundStatus !== "Qualified" && student.codingStatus !== "Completed" ? (
                           <button
                             type="button"
@@ -731,6 +851,61 @@ export default function DriveDetails() {
           </div>
         </section>
       </div>
+
+      {studentHistory ? (
+        <div className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <section className="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div><h3 className="text-lg font-extrabold text-synthora-text">Assessment History</h3><p className="mt-1 text-sm text-synthora-muted">{studentHistory.student.name} · {studentHistory.student.email}</p><p className="text-xs text-synthora-muted">{studentHistory.drive.driveName} · {studentHistory.drive.examDate}</p></div>
+              <button type="button" onClick={() => setStudentHistory(null)} aria-label="Close" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(studentHistory.student.roundResults || []).map((round) => (
+                <article key={round.roundName} className="rounded-xl border border-slate-200 p-4">
+                  <div className="flex items-start justify-between gap-2"><h4 className="font-extrabold text-slate-800">{round.roundName}</h4><span className="text-xs font-bold text-slate-500">{round.status}</span></div>
+                  <p className="mt-2 text-sm">Score: {round.score == null ? "Not submitted" : `${round.score}/${round.maxScore ?? "?"}`}</p>
+                  <p className="text-xs text-slate-500">Evaluation: {round.evaluationStatus || "Not evaluated"}{round.verifiedAt ? ` · Verified ${formatDateTime(round.verifiedAt)}` : ""}</p>
+                  {round.submission && Object.keys(round.submission as object).length > 0 ? <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-slate-50 p-2 text-[11px]">{JSON.stringify(round.submission, null, 2)}</pre> : <p className="mt-2 text-xs text-slate-400">No submitted answers recorded.</p>}
+                </article>
+              ))}
+            </div>
+            <div className="rounded-xl bg-slate-50 p-4 text-sm"><p><b>Final selection:</b> {studentHistory.student.finalSelectionStatus === "Pending" ? "Not final" : studentHistory.student.finalSelectionStatus || "Not final"}</p><p><b>Assessment result:</b> {studentHistory.student.result === "Pending" ? "Not determined" : studentHistory.student.result || "Not determined"}</p></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => void downloadDriveStudentReport(driveId, studentHistory.student._id, studentHistory.student.name)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700">Download Student PDF</button><button type="button" onClick={() => setStudentHistory(null)} className="rounded-xl bg-synthora-blue px-4 py-2 text-sm font-bold text-white">Close</button></div>
+          </section>
+        </div>
+      ) : null}
+
+      {resultStudent && drive ? (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <form onSubmit={handleVerifyResult} className="w-full max-w-md space-y-4 rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-extrabold text-synthora-text">Record verified result</h3>
+                <p className="mt-1 text-sm text-synthora-muted">{resultStudent.name}</p>
+              </div>
+              <button type="button" onClick={() => setResultStudent(null)} aria-label="Close" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+            </div>
+            <label className="grid gap-1.5 text-sm font-bold text-synthora-text">
+              Assessment round
+              <select value={resultRound} onChange={(event) => setResultRound(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3">
+                {drive.rounds.filter((round) => ["Aptitude", "Coding", "Technical Oral"].includes(round)).map((round) => (
+                  <option key={round} value={round}>{drive.roundDefinitions?.find((definition) => definition.name === round)?.displayName || round}</option>
+                ))}
+              </select>
+            </label>
+            <label className="grid gap-1.5 text-sm font-bold text-synthora-text">
+              Score (out of {drive.roundDefinitions?.find((round) => round.name === resultRound)?.maxMarks ?? (resultRound === "Aptitude" ? 30 : resultRound === "Coding" ? 50 : 10)})
+              <input type="number" min="0" max={drive.roundDefinitions?.find((round) => round.name === resultRound)?.maxMarks ?? (resultRound === "Aptitude" ? 30 : resultRound === "Coding" ? 50 : 10)} step="0.01" required value={resultScore} onChange={(event) => setResultScore(event.target.value)} className="h-11 rounded-xl border border-slate-200 px-3" />
+            </label>
+            <p className="text-xs text-slate-500">Saving marks the score as company verified and records who verified it. Enter scores only from the actual assessment or reviewed submission.</p>
+            {resultError ? <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{resultError}</p> : null}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setResultStudent(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-600">Cancel</button>
+              <button type="submit" className="rounded-xl bg-synthora-blue px-4 py-2 text-sm font-bold text-white">Save verified score</button>
+            </div>
+          </form>
+        </div>
+      ) : null}
 
       {selectedStudentForOral ? (
         <OralInterviewModal

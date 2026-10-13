@@ -4,10 +4,12 @@ import { ArrowUpRight, CalendarClock, CheckCircle2, FileSpreadsheet, RefreshCw, 
 import { motion } from "framer-motion";
 import DashboardLayout from "../../../layouts/DashboardLayout";
 import { deleteHiringDrive, getHiringDrives, updateDriveSchedule, type HiringDrive } from "../../../services/driveService";
+import { getCompanyProfile } from "../../../services/authService";
 
 export default function CompanyDashboard() {
   const [drives, setDrives] = useState<HiringDrive[]>([]);
   const [message, setMessage] = useState("");
+  const [companyProfile, setCompanyProfile] = useState<{ companyName: string; email: string; username?: string; industry?: string; companyType?: string; accountStatus?: string; website: string } | null>(null);
 
   // Schedule Modification Modal States
   const [activeDriveForSchedule, setActiveDriveForSchedule] = useState<HiringDrive | null>(null);
@@ -23,6 +25,7 @@ export default function CompanyDashboard() {
     getHiringDrives()
       .then((response) => setDrives(response.data))
       .catch(() => setDrives([]));
+    getCompanyProfile().then((response) => setCompanyProfile(response.data)).catch(() => setCompanyProfile(null));
   }, []);
 
   const handleDelete = async (driveId: string) => {
@@ -128,6 +131,17 @@ export default function CompanyDashboard() {
           );
         })}
       </div>
+
+      {companyProfile ? <section className="mt-6 rounded-xl border border-synthora-border bg-white/95 p-5 shadow-sm">
+        <h2 className="text-lg font-extrabold text-synthora-text">Company Profile</h2>
+        <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          <p><b>Company:</b> {companyProfile.companyName}</p><p><b>Login email:</b> {companyProfile.email}</p>
+          {companyProfile.username ? <p><b>Username:</b> {companyProfile.username}</p> : null}
+          {companyProfile.industry ? <p><b>Industry:</b> {companyProfile.industry}</p> : null}
+          {companyProfile.companyType ? <p><b>Company type:</b> {companyProfile.companyType}</p> : null}
+          <p><b>Account status:</b> {companyProfile.accountStatus || "Active"}</p>
+        </div>
+      </section> : null}
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_0.65fr]">
         <section id="hiring-drives" className="scroll-mt-24 rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur">

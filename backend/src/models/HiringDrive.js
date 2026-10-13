@@ -5,6 +5,10 @@ const hiringDriveSchema = new mongoose.Schema(
   {
     company: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
     driveName: { type: String, required: true, trim: true },
+    collegeName: { type: String, default: "", trim: true },
+    driveType: { type: String, default: "", trim: true },
+    location: { type: String, default: "", trim: true },
+    totalStudents: { type: Number, default: 0, min: 0 },
     jobRole: { type: String, required: true, trim: true },
     jobDescriptionFile: {
       originalName: String,
@@ -28,6 +32,19 @@ const hiringDriveSchema = new mongoose.Schema(
     windowDurationHours: { type: Number, default: 6 },
     durationMinutes: { type: Number, required: true },
     rounds: [{ type: String, enum: ["Aptitude", "Technical Oral", "Coding", "HR Interview", "HR"] }],
+    roundDefinitions: [{
+      name: { type: String, required: true },
+      displayName: { type: String, required: true },
+      maxMarks: { type: Number, required: true },
+      questionCount: { type: Number, default: 0 },
+      categories: [{ type: String }],
+      topics: [{ type: String }],
+      questions: [{
+        question: { type: String, required: true },
+        category: { type: String, required: true },
+        marks: { type: Number, default: 0 },
+      }],
+    }],
     aptitudeCutoff: { type: Number, required: true },
     technicalOralCutoff: { type: Number, default: 60 },
     technicalOralDurationMinutes: { type: Number, default: 20 },

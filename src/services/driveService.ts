@@ -111,6 +111,10 @@ export async function createHiringDrive(payload: HiringDrivePayload) {
 export type HiringDrive = {
   _id: string;
   driveName: string;
+  collegeName?: string;
+  driveType?: string;
+  location?: string;
+  totalStudents?: number;
   jobRole: string;
   requiredSkills?: string[];
   jobDescriptionFile?: {
@@ -130,6 +134,7 @@ export type HiringDrive = {
   examEndDate?: string;
   durationMinutes: number;
   rounds: string[];
+  roundDefinitions?: { name: string; displayName: string; maxMarks: number; categories?: string[]; topics?: string[] }[];
   aptitudeCutoff: number;
   codingCutoff?: number;
   codingDurationMinutes?: number;
@@ -229,6 +234,7 @@ export type DriveStats = {
   lowestScore: number;
   qualifiedStudents: number;
   rejectedStudents: number;
+  roundStatistics?: Record<string, { passed: number; failed: number; pending: number; passPercentage: number; failurePercentage: number }>;
 };
 
 export async function getHiringDriveDetails(driveId: string) {
@@ -294,7 +300,43 @@ export async function setCandidateFinalDecision(
   }>(`/company/drives/${driveId}/students/${studentId}/final-decision`, { decision, retryEmail });
 }
 
-export async function downloadDriveFile(driveId: string, type: "jd" | "students-file" | "qualified" | "results" | "report", filename: string) {
+export async function verifyDriveStudentResult(driveId: string, studentId: string, roundName: string, score: number, maxScore: number) {
+  return api.patch<{ message: string; evaluationStatus: string; result: string; overallScore: number }>(
+    `/company/drives/${driveId}/students/${studentId}/results`,
+    { roundName, score, maxScore },
+  );
+}
+
+export async function getDriveStudentHistory(driveId: string, studentId: string) {
+  return api.get<{
+    student: { _id: string; name: string; email: string; roundResults?: { roundName: string; status: string; score?: number | null; maxScore?: number | null; evaluationStatus?: string; verifiedAt?: string; submission?: unknown }[]; answers?: unknown; codingAnswers?: unknown; hrAnswers?: unknown; result: string; finalSelectionStatus: string };
+    drive: { driveName: string; jobRole: string; examDate: string; status: string };
+    interviews: { technicalOral: unknown; hr: unknown };
+  }>(`/company/drives/${driveId}/students/${studentId}/history`);
+}
+
+export async function getDriveSimulationPreview(driveId: string) {
+  return api.get<{
+    simulated: true;
+    notice: string;
+    stats: { students: number; attempted: number; passed: number; failed: number; pending: number; averageRoundScore: number; highestRoundScore: number; lowestRoundScore: number; roundStatistics: Record<string, { attempted: number; passed: number; failed: number; passPercentage: number; failurePercentage: number }> };
+    students: { name: string; email: string; finalStatus: "Pass" | "Fail"; simulated: true; rounds: { roundName: string; status: string; score: number; maxScore: number; cutoff: number; passed: boolean; answers: Record<string, unknown>[] }[] }[];
+  }>(`/company/drives/${driveId}/simulation-preview`);
+}
+
+export async function downloadDriveStudentReport(driveId: string, studentId: string, name: string) {
+  const response = await api.get<Blob>(`/company/drives/${driveId}/students/${studentId}/report`, { responseType: "blob" });
+  const url = window.URL.createObjectURL(response.data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${name || "student"}-result.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+export async function downloadDriveFile(driveId: string, type: "jd" | "students-file" | "qualified" | "results" | "excel" | "report", filename: string) {
   const response = await api.get<Blob>(`/company/drives/${driveId}/download/${type}`, {
     responseType: "blob",
   });

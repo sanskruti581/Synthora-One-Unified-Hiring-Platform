@@ -346,11 +346,13 @@ async function completeOralInterview({ interview, studentId, terminationReason =
   interview.relevanceAvg = summary.relevanceAvg;
   await interview.save();
 
+  const oralMaxScore = Number(drive.roundDefinitions?.find((round) => normalizeRoundName(round.name) === "Technical Oral")?.maxMarks || 100);
   const oralCutoff = drive.technicalOralCutoff ?? 60;
-  const isOralPassed = !terminationReason && interview.overallScore >= oralCutoff;
+  const oralScore = Math.round((interview.overallScore / 100) * oralMaxScore * 100) / 100;
+  const isOralPassed = !terminationReason && oralScore >= oralCutoff;
   const completedAt = new Date();
 
-  student.technicalOralScore = interview.overallScore;
+  student.technicalOralScore = oralScore;
   student.technicalOralStatus = "Completed";
   student.technicalAssessmentStatus = "Completed";
   student.technicalOralInterview = interview._id;
@@ -359,8 +361,8 @@ async function completeOralInterview({ interview, studentId, terminationReason =
   student.roundResults.push({
     roundName: "Technical Oral",
     status: "Completed",
-    score: interview.overallScore,
-    maxScore: 100,
+    score: oralScore,
+    maxScore: oralMaxScore,
     completedAt,
   });
 
@@ -383,7 +385,7 @@ async function completeOralInterview({ interview, studentId, terminationReason =
     await student.save();
 
     if (invitation) {
-      invitation.technicalOralScore = interview.overallScore;
+      invitation.technicalOralScore = oralScore;
       invitation.technicalOralStatus = "Completed";
       invitation.technicalAssessmentStatus = "Completed";
       invitation.currentRound = student.currentRound;
@@ -399,7 +401,7 @@ async function completeOralInterview({ interview, studentId, terminationReason =
     await student.save();
 
     if (invitation) {
-      invitation.technicalOralScore = interview.overallScore;
+      invitation.technicalOralScore = oralScore;
       invitation.technicalOralStatus = "Completed";
       invitation.technicalAssessmentStatus = "Completed";
       invitation.currentRound = "Technical Oral";

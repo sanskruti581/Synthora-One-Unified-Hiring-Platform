@@ -47,10 +47,10 @@ export default function Login() {
       <form className="grid gap-5" onSubmit={handleSubmit}>
         <div>
           <h2 className="text-2xl font-extrabold text-slate-950 dark:text-white">Login</h2>
-          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Students can sign in only after activating an invitation from a company.</p>
+      <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Students can sign in only after activating an invitation from a company. Company users can use their email or username.</p>
         </div>
 
-        <FormField label="Email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} icon={<Mail className="h-5 w-5" />} required />
+        <FormField label="Email or Username" type="text" value={email} onChange={(event) => setEmail(event.target.value)} icon={<Mail className="h-5 w-5" />} required />
         <FormField label="Password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} icon={<Lock className="h-5 w-5" />} required />
 
         {error ? <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-600 dark:bg-rose-500/10">{error}</p> : null}

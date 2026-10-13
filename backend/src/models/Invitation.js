@@ -6,7 +6,7 @@ const invitationSchema = new mongoose.Schema(
     drive: { type: mongoose.Schema.Types.ObjectId, ref: "HiringDrive", required: true },
     company: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
     studentName: { type: String, trim: true },
-    studentEmail: { type: String, required: true, lowercase: true, trim: true },
+    studentEmail: { type: String, required: true, trim: true },
     token: { type: String, required: true, unique: true },
     invitationStatus: {
       type: String,

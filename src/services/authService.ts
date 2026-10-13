@@ -29,6 +29,10 @@ export async function loginUser(payload: LoginPayload) {
   return api.post<LoginResponse>("/auth/login", payload);
 }
 
+export async function getCompanyProfile() {
+  return api.get<{ companyName: string; email: string; username?: string; industry?: string; companyType?: string; accountStatus?: string; website: string }>("/companies/me");
+}
+
 export async function activateStudentInvitation(token: string) {
   return api.post<{
     message: string;

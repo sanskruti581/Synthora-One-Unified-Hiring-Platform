@@ -20,9 +20,10 @@ import {
 import TechnicalOralInterview from "../models/TechnicalOralInterview.js";
 import HRInterview from "../models/HRInterview.js";
 import CodingQuestion from "../models/CodingQuestion.js";
+import SimulationRecord from "../models/SimulationRecord.js";
 import ProctoringEvent from "../models/ProctoringEvent.js";
 import { extractDocumentText } from "../utils/documentParser.js";
-import { getDriveRounds, normalizeRoundName, canAccessRound } from "../utils/roundUtils.js";
+import { getDriveRounds, normalizeRoundName, canAccessRound, calculateOverallScore, determineFinalResult } from "../utils/roundUtils.js";
 import { normalizeHRInterviewConfig, validateHRInterviewConfig } from "../utils/hrInterviewConfig.js";
 import { sendCandidateStatusEmail } from "../utils/mailer.js";
 import {
@@ -111,7 +112,7 @@ function toPublicDrive(drive) {
   return data;
 }
 
-function buildStats(students) {
+function buildStats(students, drive) {
   const scores = students.map((student) => student.overallScore ?? student.aptitudeScore ?? student.score).filter((score) => typeof score === "number");
   const aptitudeScores = students.map((student) => student.aptitudeScore ?? student.score).filter((score) => typeof score === "number");
   const codingScores = students.map((student) => student.codingScore).filter((score) => typeof score === "number");
@@ -119,6 +120,30 @@ function buildStats(students) {
   const loggedInStudents = students.filter((student) => student.assessmentStatus === "Logged In").length;
   const startedStudents = students.filter((student) => student.assessmentStatus === "Started").length;
   const totalLoggedIn = students.filter((student) => student.lastLogin || ["Logged In", "Started", "Completed"].includes(student.assessmentStatus)).length;
+  const roundStatistics = getDriveRounds(drive || {}).reduce((summary, roundName) => {
+    const cutoff = roundName === "Aptitude" ? Number(drive?.aptitudeCutoff || 0) :
+      roundName === "Coding" ? Number(drive?.codingCutoff || 0) :
+      roundName === "Technical Oral" ? Number(drive?.technicalOralCutoff ?? 60) : Number(drive?.hrCutoff ?? 60);
+    const outcomes = students.map((student) => {
+      const record = (student.roundResults || []).find((item) => normalizeRoundName(item.roundName) === roundName);
+      const score = record?.score ?? (roundName === "Aptitude" ? student.aptitudeScore ?? student.score : roundName === "Coding" ? student.codingScore : roundName === "Technical Oral" ? student.technicalOralScore : student.hrScore);
+      if ((record?.status !== "Completed" && score == null) || score == null) return "Pending";
+      const maxScore = Number(record?.maxScore || (roundName === "Coding" ? drive?.codingConfig?.maxMarks || 10 : 100));
+      const meetsCutoff = roundName === "Aptitude" ? (Number(score) / maxScore) * 100 >= cutoff : Number(score) >= cutoff;
+      return meetsCutoff ? "Passed" : "Failed";
+    });
+    const passed = outcomes.filter((outcome) => outcome === "Passed").length;
+    const failed = outcomes.filter((outcome) => outcome === "Failed").length;
+    const evaluated = passed + failed;
+    summary[roundName] = {
+      passed,
+      failed,
+      pending: outcomes.length - evaluated,
+      passPercentage: evaluated ? Math.round((passed / evaluated) * 100) : 0,
+      failurePercentage: evaluated ? Math.round((failed / evaluated) * 100) : 0,
+    };
+    return summary;
+  }, {});
 
   return {
     studentsInvited: students.length,
@@ -133,6 +158,7 @@ function buildStats(students) {
     averageCodingScore: codingScores.length ? Math.round(codingScores.reduce((total, score) => total + score, 0) / codingScores.length) : 0,
     qualifiedStudents: students.filter((student) => student.result === "Qualified").length,
     rejectedStudents: students.filter((student) => student.result === "Rejected").length,
+    roundStatistics,
   };
 }
 
@@ -170,7 +196,11 @@ function isCandidateEligibleForFinalSelection(drive, student) {
     if (roundName === "Aptitude" && score < Number(drive.aptitudeCutoff || 0)) return false;
     if (roundName === "Coding" && Number(drive.codingCutoff || 0) > 0 &&
         Number(student.codingScore) < Number(drive.codingCutoff)) return false;
-    if (roundName === "Technical Oral" && score < Number(drive.technicalOralCutoff ?? 60)) return false;
+    if (roundName === "Technical Oral") {
+      const oralMax = Number(drive.roundDefinitions?.find((round) => round.name === "Technical Oral")?.maxMarks || 100);
+      const oralCutoffPercent = (Number(drive.technicalOralCutoff ?? 60) / oralMax) * 100;
+      if (score < oralCutoffPercent) return false;
+    }
     if (roundName === "HR" && score < Number(drive.hrCutoff ?? 60)) return false;
   }
   return true;
@@ -187,8 +217,8 @@ function getRecruitmentStage(drive, student, invitation) {
   if (!completed("Aptitude")) {
     return student.assessmentStatus === "Started" ? "Aptitude Pending" : "Invited";
   }
-  if (rounds.includes("Coding") && !completed("Coding")) return "Technical Round Pending";
-  if (rounds.includes("Technical Oral") && !completed("Technical Oral")) return "Technical Round Pending";
+  if (rounds.includes("Coding") && !completed("Coding")) return "Coding Not Submitted";
+  if (rounds.includes("Technical Oral") && !completed("Technical Oral")) return "Technical Interview Not Submitted";
   if (completed("Technical Oral") && rounds.includes("HR") && !completed("HR")) {
     return student.hrEmailSent ? "HR Round Pending" : "Technical Qualified";
   }
@@ -207,10 +237,19 @@ function csvEscape(value) {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
-function buildResultRows(students) {
+function buildResultRows(students, companyName = "", drive = {}) {
   return [
-    ["Student Name", "Email", "Invitation Status", "Email Sent", "Assessment Status", "Current Round", "Started Time", "Completed Time", "Aptitude Score", "Coding Score", "Technical Score", "Technical Status", "HR Score", "HR Status", "Overall Score", "Result"],
-    ...students.map((student) => [
+    ["Company", companyName],
+    ["Drive", drive.driveName || ""],
+    ["Drive Date", drive.examDate || ""],
+    ["Student Name", "Email", "Invitation Status", "Email Sent", "Assessment Status", "Current Round", "Started Time", "Completed Time", "Aptitude Score", "Aptitude Status", "Aptitude Verification", "Coding Score", "Coding Status", "Coding Verification", "Technical Interview Score", "Technical Interview Status", "Technical Interview Verification", "HR Score", "HR Status", "Overall Score", "Final Selection Status", "Result"],
+    ...students.map((student) => {
+      const round = (name) => (student.roundResults || []).find((item) => normalizeRoundName(item.roundName) === name);
+      const aptitude = round("Aptitude");
+      const coding = round("Coding");
+      const oral = round("Technical Oral");
+      const evaluation = (record) => record?.evaluationStatus || (record?.status === "Completed" ? "Completed" : "Pending");
+      return [
       student.name,
       student.email,
       student.invitationStatus,
@@ -220,15 +259,34 @@ function buildResultRows(students) {
       student.startedAt ? new Date(student.startedAt).toISOString() : "",
       student.completedAt ? new Date(student.completedAt).toISOString() : "",
       student.aptitudeScore ?? student.score ?? "",
+      aptitude?.status || student.assessmentStatus || "Pending",
+      evaluation(aptitude),
       student.codingScore ?? "",
+      student.codingStatus || "Pending",
+      evaluation(coding),
       student.technicalOralScore ?? "",
-      student.technicalAssessmentStatus ?? "Not Selected",
+      student.technicalOralStatus || "Pending",
+      evaluation(oral),
       student.hrScore ?? "",
       student.hrStatus ?? "Not Selected",
       student.overallScore ?? student.score ?? "",
+      student.finalSelectionStatus || "Pending",
       student.result,
-    ]),
+      ];
+    }),
   ];
+}
+
+function xmlEscape(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\"/g, "&quot;").replace(/'/g, "&apos;");
+}
+
+function sendExcelXml(res, filename, rows) {
+  const rowXml = rows.map((row) => `<Row>${row.map((value) => `<Cell><Data ss:Type="String">${xmlEscape(value)}</Data></Cell>`).join("")}</Row>`).join("");
+  const workbook = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Results"><Table>${rowXml}</Table></Worksheet></Workbook>`;
+  res.setHeader("Content-Type", "application/vnd.ms-excel; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  return res.send(workbook);
 }
 
 function sendCsv(res, filename, rows) {
@@ -242,23 +300,30 @@ function pdfTextEscape(value) {
 }
 
 function buildSimplePdf(lines) {
-  const content = [
-    "BT",
-    "/F1 14 Tf",
-    "50 780 Td",
-    ...lines.flatMap((line, index) => [
-      index === 0 ? "" : "0 -24 Td",
-      `(${pdfTextEscape(line)}) Tj`,
-    ]).filter(Boolean),
-    "ET",
-  ].join("\n");
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`,
-  ];
+  const wrappedLines = lines.flatMap((line) => {
+    let remaining = String(line ?? "");
+    const wrapped = [];
+    while (remaining.length > 88) {
+      let splitAt = remaining.lastIndexOf(" ", 88);
+      if (splitAt < 1) splitAt = 88;
+      wrapped.push(remaining.slice(0, splitAt));
+      remaining = remaining.slice(splitAt).trimStart();
+    }
+    wrapped.push(remaining);
+    return wrapped;
+  });
+  const pageLines = [];
+  for (let index = 0; index < wrappedLines.length; index += 28) pageLines.push(wrappedLines.slice(index, index + 28));
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  const pageIds = pageLines.map((_, index) => 4 + index * 2);
+  objects[1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`;
+  pageLines.forEach((page, index) => {
+    const pageId = 4 + index * 2;
+    const contentId = pageId + 1;
+    const content = ["BT", "/F1 12 Tf", "50 780 Td", ...page.flatMap((line, lineIndex) => [lineIndex === 0 ? "" : "0 -26 Td", `(${pdfTextEscape(line)}) Tj`]).filter(Boolean), "ET"].join("\n");
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>`);
+    objects.push(`<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`);
+  });
   let pdf = "%PDF-1.4\n";
   const offsets = [0];
 
@@ -573,7 +638,7 @@ router.get("/", requireCompany, async (req, res) => {
 
       return {
         ...toPublicDrive(drive),
-        ...buildStats(students),
+        ...buildStats(students, drive),
       };
     }),
   );
@@ -620,18 +685,24 @@ router.get("/:driveId", requireCompany, async (req, res) => {
       : aptitudePercentage >= aptitudeCutoff ? "Qualified" : "Not Selected";
     const codingRoundStatus = student.codingStatus === "Completed"
       ? (typeof student.codingScore === "number" && student.codingScore >= Number(drive.codingCutoff || 0) ? "Qualified" : "Not Selected")
-      : student.codingStatus || "Pending";
+      : typeof student.codingScore !== "number" && !["Active", "In Progress", "Expired"].includes(student.codingStatus)
+        ? "Pending"
+        : student.codingStatus || "Pending";
     const technicalOralRoundStatus = student.technicalOralStatus === "Completed"
       ? (typeof student.technicalOralScore === "number" && student.technicalOralScore >= Number(drive.technicalOralCutoff ?? 60) ? "Qualified" : "Not Selected")
-      : student.technicalOralStatus || "Pending";
+      : typeof student.technicalOralScore !== "number" && !["In Progress", "Expired"].includes(student.technicalOralStatus) && technicalAssessmentStatus === "Not Selected"
+        ? "Pending"
+        : student.technicalOralStatus || "Pending";
     const hrRoundStatus = student.hrStatus === "Completed"
       ? (typeof student.hrScore === "number" && student.hrScore >= Number(drive.hrCutoff ?? 60) ? "Qualified" : "Not Selected")
-      : hrAssessmentStatus;
+      : student.hrScore == null && hrAssessmentStatus === "Not Selected" ? "Pending" : hrAssessmentStatus;
 
     // Submission status
     let submissionStatus = "Not Started";
+    const aptitudeAnswerCount = student.answers instanceof Map ? student.answers.size : Object.keys(student.answers || {}).length;
+    const codingAnswerCount = Array.isArray(student.codingAnswers) ? student.codingAnswers.length : 0;
     if (student.assessmentStatus === "Completed") {
-      submissionStatus = "Submitted";
+      submissionStatus = aptitudeAnswerCount > 0 || codingAnswerCount > 0 ? "Submitted" : (aptitudeScore != null || student.codingScore != null || student.technicalOralScore != null) ? "Score Recorded" : "Completed";
     } else if (student.assessmentStatus === "Started") {
       submissionStatus = "In Progress";
     } else if (student.assessmentStatus === "Logged In") {
@@ -693,7 +764,7 @@ router.get("/:driveId", requireCompany, async (req, res) => {
       technicalAssessmentEmailStatus: invitation?.technicalAssessmentEmailStatus ?? student.technicalAssessmentEmailStatus ?? "smtp_not_configured",
       technicalOralInterview: student.technicalOralInterview,
       hrScore: student.hrScore,
-      hrStatus: hrAssessmentStatus,
+      hrStatus: student.hrScore == null && hrAssessmentStatus === "Not Selected" ? "Pending" : hrAssessmentStatus,
       hrCutoff: drive.hrCutoff ?? 60,
       hrPassed: typeof student.hrScore === "number" ? student.hrScore >= Number(drive.hrCutoff ?? 60) : null,
       hrInterview: student.hrInterview,
@@ -706,9 +777,95 @@ router.get("/:driveId", requireCompany, async (req, res) => {
   res.json({
     drive: toPublicDrive(drive),
     codingQuestions,
-    stats: buildStats(students),
+    stats: buildStats(students, drive),
     students: studentRows,
   });
+});
+
+router.get("/:driveId/simulation-preview", requireCompany, async (req, res) => {
+  const drive = await HiringDrive.findOne({ _id: req.params.driveId, company: req.companyId }).select("driveName examDate rounds").lean();
+  if (!drive) return res.status(404).json({ message: "Hiring drive not found" });
+  const records = await SimulationRecord.find({ drive: req.params.driveId, company: req.companyId, isSimulated: true })
+    .populate("student", "name email").sort({ createdAt: 1 }).lean();
+  const roundStatistics = {};
+  for (const roundName of ["Aptitude", "Coding", "Technical Oral"]) {
+    const outcomes = records.map((record) => record.rounds.find((round) => round.roundName === roundName)).filter(Boolean);
+    const passed = outcomes.filter((round) => round.passed).length;
+    const failed = outcomes.length - passed;
+    roundStatistics[roundName] = {
+      attempted: outcomes.length,
+      passed,
+      failed,
+      passPercentage: outcomes.length ? Math.round((passed / outcomes.length) * 100) : 0,
+      failurePercentage: outcomes.length ? Math.round((failed / outcomes.length) * 100) : 0,
+    };
+  }
+  const allScores = records.flatMap((record) => record.rounds.map((round) => round.score));
+  return res.json({
+    simulated: true,
+    notice: "Simulated demonstration data only. These are not actual student submissions or official results.",
+    drive,
+    stats: {
+      students: records.length,
+      attempted: records.filter((record) => record.rounds.length === 3).length,
+      passed: records.filter((record) => record.finalStatus === "Pass").length,
+      failed: records.filter((record) => record.finalStatus === "Fail").length,
+      pending: 0,
+      averageRoundScore: allScores.length ? Math.round(allScores.reduce((sum, score) => sum + score, 0) / allScores.length) : 0,
+      highestRoundScore: allScores.length ? Math.max(...allScores) : 0,
+      lowestRoundScore: allScores.length ? Math.min(...allScores) : 0,
+      roundStatistics,
+    },
+    students: records.map((record) => ({
+      name: record.student?.name || "Student",
+      email: record.student?.email || "",
+      finalStatus: record.finalStatus,
+      rounds: record.rounds,
+      simulated: record.isSimulated,
+    })),
+  });
+});
+
+router.get("/:driveId/students/:studentId/history", requireCompany, async (req, res) => {
+  const drive = await HiringDrive.findOne({ _id: req.params.driveId, company: req.companyId });
+  if (!drive) return res.status(404).json({ message: "Hiring drive not found" });
+  const student = await Student.findOne({ _id: req.params.studentId, drive: drive._id, company: req.companyId })
+    .select("-passwordHash -plainPasswordForInitialEmail -codingToken -technicalOralToken").lean();
+  if (!student) return res.status(404).json({ message: "Student not found for this hiring drive" });
+  const [invitation, oralInterview, hrInterview] = await Promise.all([
+    Invitation.findOne({ student: student._id, drive: drive._id }).select("invitationStatus assessmentStatus currentRound emailSent emailStatus finalSelectionStatus result").lean(),
+    TechnicalOralInterview.findOne({ studentId: student._id, driveId: drive._id }).lean(),
+    HRInterview.findOne({ studentId: student._id, driveId: drive._id }).lean(),
+  ]);
+  return res.json({
+    student: { ...student, invitation },
+    drive: { _id: drive._id, driveName: drive.driveName, jobRole: drive.jobRole, examDate: drive.examDate, status: drive.status, roundDefinitions: drive.roundDefinitions },
+    interviews: { technicalOral: oralInterview, hr: hrInterview },
+  });
+});
+
+router.get("/:driveId/students/:studentId/report", requireCompany, async (req, res) => {
+  const drive = await HiringDrive.findOne({ _id: req.params.driveId, company: req.companyId });
+  const company = await Company.findById(req.companyId).select("companyName").lean();
+  const student = drive && await Student.findOne({ _id: req.params.studentId, drive: drive._id, company: req.companyId })
+    .select("-passwordHash -plainPasswordForInitialEmail -codingToken -technicalOralToken").lean();
+  if (!drive) return res.status(404).json({ message: "Hiring drive not found" });
+  if (!student) return res.status(404).json({ message: "Student not found for this hiring drive" });
+  const lines = [
+    "Individual Student Assessment Report",
+    `Company: ${company?.companyName || ""}`,
+    `Drive: ${drive.driveName}`,
+    `Drive Date: ${drive.examDate}`,
+    `Student: ${student.name || "Student"}`,
+    `Email: ${student.email}`,
+    `Final Selection: ${student.finalSelectionStatus || "Pending"}`,
+    "Round Results:",
+    ...(student.roundResults || []).map((round) => `${round.roundName}: ${round.score ?? "Pending"}/${round.maxScore ?? "-"} | ${round.status} | ${round.evaluationStatus || "Pending"}`),
+    `Assessment Result: ${student.result || "Pending"}`,
+  ];
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="${student.name || "student"}-result.pdf"`);
+  return res.send(buildSimplePdf(lines));
 });
 
 router.post("/:driveId/coding/:studentId/invite", requireCompany, async (req, res) => {
@@ -1183,6 +1340,7 @@ router.get("/:driveId/download/:type", requireCompany, async (req, res) => {
   }
 
   const students = await Student.find({ drive: drive._id }).sort({ createdAt: 1 });
+  const company = await Company.findById(req.companyId).select("companyName").lean();
   const invitations = await Invitation.find({ drive: drive._id });
   const invitationByStudentId = new Map(invitations.map((invitation) => [String(invitation.student), invitation]));
   const mergedStudents = students.map((student) => {
@@ -1195,22 +1353,28 @@ router.get("/:driveId/download/:type", requireCompany, async (req, res) => {
   });
 
   if (req.params.type === "qualified") {
-    const qualifiedRows = buildResultRows(mergedStudents.filter((student) => student.result === "Qualified"));
+    const qualifiedRows = buildResultRows(mergedStudents.filter((student) => student.result === "Qualified"), company?.companyName, drive);
     return sendCsv(res, `${drive.driveName}-qualified-students.csv`, qualifiedRows);
   }
 
   if (req.params.type === "results") {
-    return sendCsv(res, `${drive.driveName}-results.csv`, buildResultRows(mergedStudents));
+    return sendCsv(res, `${drive.driveName}-results.csv`, buildResultRows(mergedStudents, company?.companyName, drive));
+  }
+
+  if (req.params.type === "excel") {
+    return sendExcelXml(res, `${drive.driveName}-results.xls`, buildResultRows(mergedStudents, company?.companyName, drive));
   }
 
   if (req.params.type === "report") {
-    const stats = buildStats(students);
+    const stats = buildStats(students, drive);
     const report = [
       "Synthora Hiring Drive Report",
+      `Company: ${company?.companyName || ""}`,
       `Drive: ${drive.driveName}`,
       `Job Role: ${drive.jobRole}`,
+      `Drive Date: ${drive.examDate}`,
       `Status: ${drive.status}`,
-      `Exam: ${drive.examDate} ${drive.examTime}`,
+      `Exam Window: ${drive.examDate} ${drive.examTime} ${drive.timeZone || ""}`,
       `Students Invited: ${stats.studentsInvited}`,
       `Students Logged In: ${stats.studentsLoggedIn}`,
       `Students Started: ${stats.studentsStarted}`,
@@ -1220,6 +1384,15 @@ router.get("/:driveId/download/:type", requireCompany, async (req, res) => {
       `Lowest Score: ${stats.lowestScore}`,
       `Qualified Students: ${stats.qualifiedStudents}`,
       `Rejected Students: ${stats.rejectedStudents}`,
+      "Student Results (score / status / verification)",
+      ...mergedStudents.map((student) => {
+        const round = (name) => (student.roundResults || []).find((item) => normalizeRoundName(item.roundName) === name);
+        const summary = (name) => {
+          const record = round(name);
+          return `${record?.score ?? "Pending"}/${record?.maxScore ?? "-"} ${record?.status || "Pending"} ${record?.evaluationStatus || "Pending"}`;
+        };
+        return `${student.name || "Student"} | ${student.email} | OA ${summary("Aptitude")} | Coding ${summary("Coding")} | Interview ${summary("Technical Oral")} | Final ${student.finalSelectionStatus || "Pending"}`;
+      }),
     ].join("\n");
 
     res.setHeader("Content-Type", "application/pdf");
@@ -1326,6 +1499,82 @@ router.post("/:driveId/hr/:studentId/invite", requireCompany, async (req, res) =
     });
   } catch (error) {
     return res.status(500).json({ message: error.message || "HR Interview invitation failed" });
+  }
+});
+
+router.patch("/:driveId/students/:studentId/results", requireCompany, async (req, res) => {
+  try {
+    const { roundName: requestedRound, score: rawScore, maxScore: rawMaxScore } = req.body || {};
+    const roundName = normalizeRoundName(requestedRound);
+    const score = Number(rawScore);
+    const maxScore = Number(rawMaxScore);
+    if (!requestedRound || !Number.isFinite(score) || !Number.isFinite(maxScore) || maxScore <= 0 || score < 0 || score > maxScore) {
+      return res.status(400).json({ message: "Provide a round, a score, and a valid maximum score." });
+    }
+    if (!['Aptitude', 'Coding', 'Technical Oral'].includes(roundName)) {
+      return res.status(400).json({ message: "Unsupported assessment round." });
+    }
+
+    const drive = await HiringDrive.findOne({ _id: req.params.driveId, company: req.companyId });
+    if (!drive) return res.status(404).json({ message: "Hiring drive not found" });
+    if (!getDriveRounds(drive).includes(roundName)) {
+      return res.status(400).json({ message: "This round is not configured for the drive." });
+    }
+    const configuredMax = Number(drive.roundDefinitions?.find((round) => round.name === roundName)?.maxMarks || (
+      roundName === "Aptitude" ? 100 : roundName === "Coding" ? drive.codingConfig?.maxMarks || 10 : 100
+    ));
+    if (maxScore !== configuredMax) {
+      return res.status(400).json({ message: `Maximum score for ${roundName} must be ${configuredMax}.` });
+    }
+    const student = await Student.findOne({ _id: req.params.studentId, drive: drive._id, company: req.companyId });
+    if (!student) return res.status(404).json({ message: "Student not found for this hiring drive" });
+
+    const verifiedAt = new Date();
+    const results = student.roundResults || [];
+    let result = results.find((item) => normalizeRoundName(item.roundName) === roundName);
+    if (!result) {
+      results.push({ roundName, status: "Completed", score, maxScore, completedAt: verifiedAt });
+      result = results[results.length - 1];
+    }
+    result.status = "Completed";
+    result.score = score;
+    result.maxScore = maxScore;
+    result.completedAt = result.completedAt || verifiedAt;
+    result.evaluationStatus = "Company verified";
+    result.verifiedAt = verifiedAt;
+    result.verifiedBy = req.companyId;
+
+    if (roundName === "Aptitude") {
+      student.aptitudeScore = score;
+      student.score = score;
+      student.assessmentStatus = "Completed";
+      student.completedAt = student.completedAt || verifiedAt;
+    } else if (roundName === "Coding") {
+      student.codingScore = score;
+      student.codingStatus = "Completed";
+    } else {
+      student.technicalOralScore = score;
+      student.technicalOralStatus = "Completed";
+      student.technicalAssessmentStatus = "Completed";
+    }
+    student.overallScore = calculateOverallScore(drive, student);
+    student.result = determineFinalResult(drive, student);
+    await student.save();
+
+    await Invitation.updateOne({ student: student._id, drive: drive._id }, {
+      $set: {
+        ...(roundName === "Aptitude" ? { aptitudeScore: score, score, assessmentStatus: "Completed" } : {}),
+        ...(roundName === "Coding" ? { codingScore: score, codingStatus: "Completed" } : {}),
+        ...(roundName === "Technical Oral" ? { technicalOralScore: score, technicalOralStatus: "Completed", technicalAssessmentStatus: "Completed" } : {}),
+        overallScore: student.overallScore,
+        result: student.result,
+      },
+    });
+
+    return res.json({ message: "Score saved and verified by the company administrator.", studentId: student._id, roundName, score, maxScore, evaluationStatus: "Company verified", result: student.result, overallScore: student.overallScore });
+  } catch (error) {
+    console.error("Assessment result update failed:", error);
+    return res.status(500).json({ message: "Unable to save the assessment result." });
   }
 });
 

@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 const studentSchema = new mongoose.Schema(
   {
     name: { type: String, trim: true },
-    email: { type: String, required: true, lowercase: true, trim: true },
+    email: { type: String, required: true, trim: true },
     phone: { type: String, trim: true },
     drive: { type: mongoose.Schema.Types.ObjectId, ref: "HiringDrive", required: true },
     company: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
@@ -137,6 +137,9 @@ const studentSchema = new mongoose.Schema(
       startedAt: { type: Date },
       completedAt: { type: Date },
       submission: { type: mongoose.Schema.Types.Mixed, default: {} },
+      evaluationStatus: { type: String, enum: ["Pending", "Auto-evaluated", "Company verified"], default: "Pending" },
+      verifiedAt: { type: Date },
+      verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Company" },
     }],
     aptitudeStartedAt: { type: Date },
     aptitudeExpiresAt: { type: Date },

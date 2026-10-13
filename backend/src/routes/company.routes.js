@@ -1,8 +1,16 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import Company from "../models/Company.js";
+import { requireCompany } from "../middleware/auth.js";
 
 const router = Router();
+
+router.get("/me", requireCompany, async (req, res) => {
+  const company = await Company.findById(req.companyId)
+    .select("companyName hrName email username phone website industry companyType accountStatus createdAt").lean();
+  if (!company) return res.status(404).json({ message: "Company account not found" });
+  return res.json(company);
+});
 
 router.post("/register", async (req, res) => {
   try {
