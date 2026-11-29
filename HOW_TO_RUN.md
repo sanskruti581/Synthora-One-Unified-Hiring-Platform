@@ -29,7 +29,29 @@ CLIENT_URL=http://localhost:5173
 MONGO_URI=mongodb://127.0.0.1:27017/synthora
 JWT_SECRET=your_jwt_secret_key_here
 GROQ_API_KEY=your_groq_api_key_here
+EMAIL_PROVIDER=smtp
+SMTP_HOST=smtp.your-provider.com
+SMTP_PORT=587
+SMTP_USER=your_smtp_username
+SMTP_PASS=your_smtp_password
+MAIL_FROM=verified-sender@your-domain.com
+MAIL_FROM_NAME=Synthora Recruitment
+# Optional:
+MAIL_REPLY_TO=reply-address@your-domain.com
+# Required only when running backend/src/scripts/seedDemoDrive.js:
+DEMO_COMPANY_EMAIL=company-account-email
+DEMO_STUDENT_PASSWORD=choose-a-demo-account-password
 ```
+
+Email delivery is performed by the backend. Configure a real SMTP account and a sender address authorized by your provider; use an app password where the provider requires one. Port `587` uses STARTTLS and port `465` uses implicit TLS.
+
+Alternatively, to send through Brevo, set `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, and `MAIL_FROM` to a verified Brevo sender. Do not configure email credentials in frontend environment variables. If email configuration is missing or a provider rejects a recipient, the drive is still saved but the API reports failed invitations and the company UI lists the affected addresses.
+
+For Render, add the same selected provider variables in the backend service's Environment settings. Do not change the existing `CLIENT_URL`, `MONGO_URI`, or frontend API configuration for email delivery.
+
+### Provider accepts an invitation, but no email arrives
+
+An API/SMTP acceptance means the provider queued the message; it does not confirm inbox delivery. Check the provider's transactional email logs for each recipient and message ID, then review bounce, blocked, or deferred reasons. Verify that every uploaded recipient address is correct and check spam/promotions folders. For Brevo, authenticate the `MAIL_FROM` domain using the exact SPF/DKIM records shown in the Brevo account; merge its SPF include into the existing SPF record rather than publishing a second SPF record.
 
 Then run:
 
@@ -87,13 +109,14 @@ Use it to test:
 ## 5. Normal Student Flow
 
 1. Company registers/logs in.
-2. Company creates a hiring drive.
-3. Company uploads job description and student file.
-4. Student receives invitation email.
-5. Student opens invitation link.
-6. Student activates/logs in.
-7. Student starts aptitude assessment.
-8. If aptitude cutoff is cleared and Technical Oral is enabled, student can start Technical Oral.
+2. Company creates a hiring drive, selects the assessment rounds, and configures HR question categories, difficulty, and question count.
+3. Company uploads the job description and candidate list; invitation results appear in the company drive.
+4. Candidate opens the emailed secure invitation and completes Aptitude during its scheduled window.
+5. Qualified candidates receive an email invitation for each next round. A candidate cannot open a round until its invitation email has been sent and its access window is active.
+6. After Technical Oral, the company reviews the private evaluation and may invite the candidate to HR.
+7. After HR, the company reviews the private evaluation and records the final decision. Only then is a final selection or status email sent.
+
+Candidates see submission confirmations and recruitment updates only. Scores and evaluation reports are available from the company drive to authorized company users.
 
 ## 6. Important Date Format
 

@@ -1,31 +1,58 @@
 import mongoose from "mongoose";
 
-const codingQuestionSchema = new mongoose.Schema({
-  title: { type: String, required: true },
-  slug: { type: String, required: true, unique: true },
-  difficulty: { type: String, enum: ["Easy", "Medium", "Hard"], required: true },
-  description: { type: String, required: true },
-  constraints: [String],
-  examples: [{
-    input: String,
-    output: String,
-    explanation: String,
-  }],
-  starterCode: {
-    javascript: String,
-    python: String,
-    java: String,
-    c: String,
-    cpp: String,
-  },
-  testCases: [{
-    input: String,
-    expectedOutput: String,
+const testCaseSchema = new mongoose.Schema(
+  {
+    input: { type: String, default: "" },
+    expectedOutput: { type: String, default: "" },
     isHidden: { type: Boolean, default: false },
-  }],
-  marks: { type: Number, default: 10 },
-  timeLimit: { type: Number, default: 2000 }, // ms
-  memoryLimit: { type: Number, default: 256 }, // MB
-}, { timestamps: true });
+    weightage: { type: Number, default: 0 },
+  },
+  { _id: true }
+);
+
+const codingQuestionSchema = new mongoose.Schema(
+  {
+    drive: { type: mongoose.Schema.Types.ObjectId, ref: "HiringDrive", index: true, default: null },
+    company: { type: mongoose.Schema.Types.ObjectId, ref: "Company", default: null },
+    title: { type: String, required: true, trim: true },
+    slug: { type: String, required: true, trim: true },
+    difficulty: { type: String, enum: ["Easy", "Medium", "Hard"], default: "Medium" },
+    problemStatement: { type: String, default: "" },
+    description: { type: String, default: "" },
+    instructions: { type: String, default: "" },
+    inputFormat: { type: String, default: "" },
+    outputFormat: { type: String, default: "" },
+    constraints: [{ type: String }],
+    sampleInput: { type: String, default: "" },
+    sampleOutput: { type: String, default: "" },
+    sampleExplanation: { type: String, default: "" },
+    examples: [
+      {
+        input: String,
+        output: String,
+        explanation: String,
+      },
+    ],
+    allowedLanguages: {
+      type: [String],
+      default: ["javascript", "python", "java", "c", "cpp"],
+    },
+    starterCode: {
+      javascript: String,
+      python: String,
+      java: String,
+      c: String,
+      cpp: String,
+    },
+    testCases: [testCaseSchema],
+    marks: { type: Number, default: 10 },
+    timeLimit: { type: Number, default: 2000 }, // execution timeout per test case in ms
+    roundTimeLimitMinutes: { type: Number, default: 45 },
+    memoryLimit: { type: Number, default: 256 }, // MB
+  },
+  { timestamps: true }
+);
+
+codingQuestionSchema.index({ drive: 1, slug: 1 }, { unique: true });
 
 export default mongoose.model("CodingQuestion", codingQuestionSchema);

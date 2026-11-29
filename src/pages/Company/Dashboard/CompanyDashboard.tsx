@@ -56,7 +56,7 @@ export default function CompanyDashboard() {
         examDate: editExamDate,
         examTime: editExamTime,
         timeZone: activeDriveForSchedule.timeZone || "Asia/Kolkata",
-        examEndTime: editExamEndTime || undefined,
+        examEndTime: editExamEndTime,
         durationMinutes: Number(editDurationMinutes) || activeDriveForSchedule.durationMinutes,
         notifyStudents,
       });
@@ -64,7 +64,13 @@ export default function CompanyDashboard() {
       setDrives((current) =>
         current.map((d) => (d._id === activeDriveForSchedule._id ? { ...d, ...res.data.drive } : d))
       );
-      setMessage(`Exam schedule updated for ${activeDriveForSchedule.driveName} to ${editExamDate} (${editExamTime}${editExamEndTime ? ` - ${editExamEndTime}` : ""})!`);
+      const notificationFailures = res.data.notificationFailures || [];
+      const notificationSummary = notifyStudents
+        ? ` Invitation emails accepted: ${res.data.notifiedStudents ?? 0}; failed: ${notificationFailures.length}.${notificationFailures.length
+          ? ` Failed: ${notificationFailures.map(({ email, error }) => `${email} (${error})`).join("; ")}.`
+          : ""}`
+        : "";
+      setMessage(`Exam schedule saved for ${activeDriveForSchedule.driveName} to ${editExamDate} (${editExamTime}${editExamEndTime ? ` - ${editExamEndTime}` : ""}).${notificationSummary}`);
       setActiveDriveForSchedule(null);
     } catch (err: unknown) {
       const msg =

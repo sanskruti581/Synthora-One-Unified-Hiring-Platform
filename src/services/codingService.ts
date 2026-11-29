@@ -2,43 +2,52 @@ import api from "./api";
 
 export type CodingQuestion = {
   _id: string;
+  drive?: string;
   title: string;
   slug: string;
   difficulty: "Easy" | "Medium" | "Hard";
+  problemStatement?: string;
   description: string;
+  instructions?: string;
+  inputFormat?: string;
+  outputFormat?: string;
   constraints: string[];
+  sampleInput?: string;
+  sampleOutput?: string;
+  sampleExplanation?: string;
   examples: { input: string; output: string; explanation?: string }[];
+  allowedLanguages?: string[];
   starterCode: { javascript?: string; python?: string; java?: string; c?: string; cpp?: string };
-  testCases: { input: string; expectedOutput: string }[];  // visible only
+  testCases: { _id?: string; input: string; isHidden?: boolean; weightage?: number }[];
+  publicTestCaseCount?: number;
+  hiddenTestCaseCount?: number;
+  totalTestCaseCount?: number;
   marks: number;
+  timeLimit?: number;
 };
 
 export type TestResult = {
+  caseNumber?: number;
   input: string;
-  expectedOutput: string;
   actualOutput: string;
   passed: boolean;
   error?: string;
+  isHidden?: boolean;
 };
 
 export type RunCodeResponse = {
   results: TestResult[];
   passedCount: number;
   totalCount: number;
+  hiddenPassedCount?: number;
+  hiddenTotalCount?: number;
+  overallPassedCount?: number;
+  overallTotalCount?: number;
   compilationError?: string;
 };
 
 export type SubmitCodeResponse = {
   message: string;
-  codingScore: number;
-  maxCodingScore: number;
-  passedCount: number;
-  totalCount: number;
-  nextRound: string | null;
-  overallScore: number | null;
-  result: string;
-  isQualified?: boolean;
-  completedAt?: string;
 };
 
 export type CodingAssessmentData = {
@@ -50,13 +59,19 @@ export type CodingAssessmentData = {
   examTime: string;
   durationMinutes: number;
   codingDurationMinutes: number;
+  allowedLanguages?: string[];
+  codingCutoff?: number;
   assessmentStatus: string;
+  codingStatus?: string;
+  isCompleted?: boolean;
   currentRound: string;
   startedAt?: string;
   examStartAt: string;
   examEndAt?: string;
   codingExpiresAt?: string;
   savedSolutions?: { questionId: string; language: string; sourceCode: string }[];
+  roundViolationCount?: number;
+  maxAllowedViolations?: number;
 };
 
 export async function getCodingAssessment(driveId: string) {
@@ -64,7 +79,7 @@ export async function getCodingAssessment(driveId: string) {
 }
 
 export async function getCodingQuestions(driveId: string) {
-  return api.get<{ questions: CodingQuestion[] }>(`/coding/questions/${driveId}`);
+  return api.get<{ questions: CodingQuestion[]; allowedLanguages?: string[]; codingDurationMinutes?: number }>(`/coding/questions/${driveId}`);
 }
 
 export async function runCode(data: {
@@ -80,6 +95,7 @@ export async function submitCodingRound(data: {
   driveId: string;
   solutions: { questionId: string; language: string; sourceCode: string }[];
   autoSubmitted?: boolean;
+  terminationReason?: string;
 }) {
   return api.post<SubmitCodeResponse>("/coding/submit", data);
 }

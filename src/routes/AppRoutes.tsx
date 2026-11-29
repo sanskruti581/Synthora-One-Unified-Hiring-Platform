@@ -29,6 +29,7 @@ export default function AppRoutes() {
       <Route path="/assessment/:driveId" element={<Assessment />} />
       <Route path="/coding/:driveId" element={<CodingAssessment />} />
       <Route path="/hr" element={<HRRound />} />
+      <Route path="/assessment/:driveId/hr" element={<HRRound />} />
       <Route path="/assessment/:driveId/oral" element={<TechnicalOralRound />} />
       <Route path="/technical-oral-demo" element={<Navigate to="/assessment/demo/oral" replace />} />
       <Route path="/assessment-demo" element={<AssessmentDemo />} />

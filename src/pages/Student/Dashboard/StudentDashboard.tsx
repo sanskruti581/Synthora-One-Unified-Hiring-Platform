@@ -1,16 +1,44 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { PlayCircle, CalendarDays, Clock3, Building2, BriefcaseBusiness, CheckCircle2, LockKeyhole } from "lucide-react";
+import {
+  PlayCircle,
+  CalendarDays,
+  Clock3,
+  Building2,
+  BriefcaseBusiness,
+  CheckCircle2,
+  LockKeyhole,
+  UploadCloud,
+  Github,
+  Sparkles,
+  Loader2,
+} from "lucide-react";
 import { motion } from "framer-motion";
 import ThemeToggle from "../../../components/ThemeToggle";
 import { useCountdown } from "../../../hooks/useCountdown";
-import { getStudentDashboard, startStudentAssessment, type StudentDashboardData } from "../../../services/studentService";
+import {
+  getStudentDashboard,
+  getStudentProfile,
+  startStudentAssessment,
+  updateStudentProfile,
+  type StudentDashboardData,
+  type StudentProfileData,
+} from "../../../services/studentService";
 import logo from "../../../../images/logo.png";
 
 export default function StudentDashboard() {
   const navigate = useNavigate();
   const [assessment, setAssessment] = useState<StudentDashboardData | null>(null);
+  const [profile, setProfile] = useState<StudentProfileData | null>(null);
+  const [skillsInput, setSkillsInput] = useState("");
+  const [githubUrl, setGithubUrl] = useState("");
+  const [projectsSummary, setProjectsSummary] = useState("");
+  const [experienceSummary, setExperienceSummary] = useState("");
+  const [resumeFile, setResumeFile] = useState<File | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileMessage, setProfileMessage] = useState("");
   const [message, setMessage] = useState("");
+
   const assessmentStatus = assessment?.assessmentStatus ?? "Pending";
   const examStartAt = assessment?.examStartAt ?? (assessment ? `${assessment.examDate}T${assessment.examTime}:00` : new Date().toISOString());
   const examEndAt = assessment?.examEndAt ?? (assessment ? (
@@ -23,7 +51,7 @@ export default function StudentDashboard() {
   const isCompleted = assessmentStatus.toLowerCase() === "completed";
   const isStarted = ["started", "in_progress", "in progress", "in-progress"].includes(assessmentStatus.toLowerCase());
   const hasCodingRound = Boolean(assessment?.rounds?.includes("Coding"));
-  const isCodingCompleted = assessment?.codingStatus === "Completed" || (assessment?.codingScore !== null && assessment?.codingScore !== undefined);
+  const isCodingCompleted = assessment?.codingStatus === "Completed";
   const isCodingRound = assessment?.currentRound === "Coding";
   const codingStartsAt = assessment?.codingAccessStartsAt;
   const codingExpiresAt = assessment?.codingAccessExpiresAt;
@@ -50,10 +78,19 @@ export default function StudentDashboard() {
     !isTechnicalCompleted &&
     !isTechnicalExpired &&
     isWithinTechnicalWindow;
+
   const hasHRRound = Boolean(assessment?.rounds?.includes("HR"));
-  const isHRCompleted = assessment?.roundResults?.some((result) => result.roundName === "HR" && result.status === "Completed") ?? false;
+  const hrStatus = assessment?.hrStatus ?? "Not Selected";
+  const isHRCompleted = hrStatus === "Completed" ||
+    Boolean(assessment?.roundResults?.some((result) => result.roundName === "HR" && result.status === "Completed"));
+  const isHRExpired = hrStatus === "Expired" || Boolean(assessment?.hrAccessExpiresAt && now > new Date(assessment.hrAccessExpiresAt).getTime() && !isHRCompleted);
+  const canStartHR =
+    hasHRRound &&
+    assessment?.currentRound === "HR" &&
+    !isHRCompleted &&
+    !isHRExpired;
+
   const isFinalCompleted =
-    assessment?.result === "Rejected" ||
     (isCompleted &&
       (!hasCodingRound || isCodingCompleted) &&
       (!hasTechnicalRound || isTechnicalCompleted) &&
@@ -72,7 +109,43 @@ export default function StudentDashboard() {
     getStudentDashboard()
       .then((response) => setAssessment(response.data))
       .catch(() => setMessage("Unable to load assessment details. Please login again from your invitation."));
+
+    getStudentProfile()
+      .then((response) => {
+        setProfile(response.data);
+        setSkillsInput((response.data.skills || []).join(", "));
+        setGithubUrl(response.data.githubUrl || "");
+        setProjectsSummary(response.data.projectsSummary || "");
+        setExperienceSummary(response.data.experienceSummary || "");
+      })
+      .catch(() => undefined);
   }, []);
+
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    setProfileMessage("");
+    try {
+      const skills = skillsInput
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await updateStudentProfile({
+        skills,
+        githubUrl: githubUrl.trim(),
+        projectsSummary: projectsSummary.trim(),
+        experienceSummary: experienceSummary.trim(),
+        resumeFile,
+      });
+      setProfile(res.data.profile);
+      setResumeFile(null);
+      setProfileMessage("Profile, resume, and GitHub repositories saved for AI Technical & HR interviews.");
+    } catch {
+      setProfileMessage("Failed to save profile. Please try again.");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const handleStart = async () => {
     if (assessment?.currentRound === "Technical Oral" && assessment?.technicalOralStatus !== "Completed" && assessment.driveId) {
@@ -80,7 +153,6 @@ export default function StudentDashboard() {
         setMessage(isTechnicalExpired ? "The Technical Assessment access window has expired." : "The Technical Assessment is not available yet.");
         return;
       }
-
       navigate(`/assessment/${assessment.driveId}/oral`);
       return;
     }
@@ -89,8 +161,9 @@ export default function StudentDashboard() {
       navigate(`/coding/${assessment.driveId}`);
       return;
     }
-    if (assessment?.currentRound === "HR") {
-      navigate("/hr");
+
+    if (assessment?.currentRound === "HR" && assessment.driveId) {
+      navigate(`/assessment/${assessment.driveId}/hr`);
       return;
     }
 
@@ -107,6 +180,8 @@ export default function StudentDashboard() {
         navigate(`/assessment/${response.data.driveId}/oral`);
       } else if (response.data.currentRound === "Coding") {
         navigate(`/coding/${response.data.driveId}`);
+      } else if (response.data.currentRound === "HR") {
+        navigate(`/assessment/${response.data.driveId}/hr`);
       } else {
         navigate(`/assessment/${response.data.driveId}`);
       }
@@ -125,12 +200,105 @@ export default function StudentDashboard() {
         <ThemeToggle />
       </header>
 
-      <section className="mx-auto grid min-h-[calc(100vh-96px)] max-w-6xl items-center gap-8 py-10 lg:grid-cols-[0.95fr_1.05fr]">
-        <motion.div initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
-          <p className="mb-4 text-sm font-extrabold uppercase tracking-[0.18em] text-sky-600 dark:text-sky-300">Student dashboard</p>
-          <h1 className="text-4xl font-extrabold leading-tight text-slate-950 dark:text-white md:text-5xl">{heading.title}</h1>
-          <p className="mt-5 max-w-xl text-base leading-8 text-slate-600 dark:text-slate-300">{heading.subtitle}</p>
-        </motion.div>
+      <section className="mx-auto grid min-h-[calc(100vh-96px)] max-w-6xl items-start gap-8 py-10 lg:grid-cols-[0.9fr_1.1fr]">
+        <div className="space-y-6">
+          <motion.div initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
+            <p className="mb-4 text-sm font-extrabold uppercase tracking-[0.18em] text-sky-600 dark:text-sky-300">Student dashboard</p>
+            <h1 className="text-4xl font-extrabold leading-tight text-slate-950 dark:text-white md:text-5xl">{heading.title}</h1>
+            <p className="mt-5 max-w-xl text-base leading-8 text-slate-600 dark:text-slate-300">{heading.subtitle}</p>
+          </motion.div>
+
+          {/* Candidate Profile Card for Personalized AI Technical & HR Interviews */}
+          <form
+            onSubmit={handleSaveProfile}
+            className="rounded-3xl border border-white/70 bg-white/[0.88] p-5 shadow-glass backdrop-blur-2xl dark:border-white/10 dark:bg-white/10 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-sky-500" />
+                <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-white">
+                  Interview Profile (Resume & GitHub)
+                </h2>
+              </div>
+              {profile?.hasResume && (
+                <span className="rounded-full bg-emerald-100 dark:bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  Resume Uploaded
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-300">
+              AI Technical & HR interviewers personalize questions from your resume, skills, projects, and GitHub repos.
+            </p>
+
+            <div className="grid gap-3">
+              <label className="grid gap-1">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Key Skills (comma-separated)</span>
+                <input
+                  type="text"
+                  value={skillsInput}
+                  onChange={(e) => setSkillsInput(e.target.value)}
+                  placeholder="React, TypeScript, Node.js, MongoDB, Python"
+                  className="h-10 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900/60 px-3 text-xs font-semibold outline-none focus:border-sky-500"
+                />
+              </label>
+
+              <label className="grid gap-1">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                  <Github className="h-3.5 w-3.5" /> GitHub Profile URL or Username
+                </span>
+                <input
+                  type="text"
+                  value={githubUrl}
+                  onChange={(e) => setGithubUrl(e.target.value)}
+                  placeholder="https://github.com/username"
+                  className="h-10 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900/60 px-3 text-xs font-semibold outline-none focus:border-sky-500"
+                />
+                {profile?.githubProjects && profile.githubProjects.length > 0 && (
+                  <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    Synced {profile.githubProjects.length} GitHub repo(s): {profile.githubProjects.map((r) => r.name).join(", ")}
+                  </p>
+                )}
+              </label>
+
+              <label className="grid gap-1">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Key Projects / Experience Summary</span>
+                <textarea
+                  rows={2}
+                  value={projectsSummary}
+                  onChange={(e) => setProjectsSummary(e.target.value)}
+                  placeholder="Briefly describe your major projects or internships..."
+                  className="rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900/60 p-2.5 text-xs outline-none focus:border-sky-500"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-dashed border-slate-300 dark:border-white/20 bg-slate-50/80 dark:bg-slate-900/40 px-3 py-2.5 text-xs font-bold">
+                <span className="flex items-center gap-2 text-slate-700 dark:text-slate-200">
+                  <UploadCloud className="h-4 w-4 text-sky-500" />
+                  {resumeFile?.name || profile?.resumeFileName || "Upload Resume (PDF, DOCX, TXT)"}
+                </span>
+                <input
+                  type="file"
+                  accept=".pdf,.doc,.docx,.txt"
+                  className="sr-only"
+                  onChange={(e) => setResumeFile(e.target.files?.[0] ?? null)}
+                />
+              </label>
+            </div>
+
+            {profileMessage && (
+              <p className="text-xs font-bold text-sky-600 dark:text-sky-400">{profileMessage}</p>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 dark:bg-sky-400 text-xs font-extrabold text-white dark:text-slate-950 transition hover:opacity-90 disabled:opacity-60"
+            >
+              {savingProfile ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {savingProfile ? "Saving Profile..." : "Save Interview Profile"}
+            </button>
+          </form>
+        </div>
 
         <motion.div
           initial={{ opacity: 0, y: 24, scale: 0.98 }}
@@ -144,31 +312,10 @@ export default function StudentDashboard() {
             <InfoTile icon={CalendarDays} label="Exam Date" value={assessment?.examDate ?? "-"} />
             <InfoTile icon={Clock3} label="Window Start" value={assessment?.examTime ?? "-"} />
             <InfoTile icon={LockKeyhole} label="Window Closes" value={assessment?.examEndTime ? assessment.examEndTime : (assessment ? formatTime(examEndAt) : "-")} />
-            <InfoTile icon={CheckCircle2} label="Current Round" value={assessment?.currentRound ?? "Aptitude"} />
+            <InfoTile icon={CheckCircle2} label="Active Round" value={assessment?.currentRound ?? "Aptitude"} />
           </div>
 
-          {(assessment?.aptitudeScore !== undefined && assessment?.aptitudeScore !== null) || (assessment?.technicalOralScore !== undefined && assessment?.technicalOralScore !== null) ? (
-            <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 p-4">
-              <div>
-                <p className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Aptitude Score</p>
-                <p className="mt-1 text-2xl font-black text-slate-900 dark:text-white">
-                  {assessment?.aptitudeScore ?? assessment?.score ?? "-"}<span className="text-sm font-bold text-slate-400">/100</span>
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Technical Oral Score</p>
-                <p className="mt-1 text-2xl font-black text-sky-600 dark:text-sky-400">
-                  {assessment?.technicalOralScore !== null && assessment?.technicalOralScore !== undefined
-                    ? `${assessment.technicalOralScore}/100`
-                    : assessment?.currentRound === "Technical Oral"
-                    ? "In Progress"
-                    : "-"}
-                </p>
-              </div>
-            </div>
-          ) : null}
-
-          {hasTechnicalRound ? (
+          {hasTechnicalRound && (assessment?.currentRound === "Technical Oral" || technicalStatus !== "Not Selected") ? (
             <div className={`mt-5 rounded-2xl border p-4 ${
               isTechnicalCompleted
                 ? "border-emerald-200 bg-emerald-50 dark:border-emerald-400/20 dark:bg-emerald-400/10"
@@ -178,15 +325,11 @@ export default function StudentDashboard() {
                     ? "border-sky-200 bg-sky-50 dark:border-sky-400/20 dark:bg-sky-400/10"
                     : "border-slate-200 bg-slate-50 dark:border-white/10 dark:bg-white/5"
             }`}>
-              <p className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Technical Assessment</p>
+              <p className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Technical Oral Assessment</p>
               <p className="mt-1 text-xl font-extrabold text-slate-950 dark:text-white">{getTechnicalStatusLabel(technicalStatus, canStartTechnical, isTechnicalExpired)}</p>
               {technicalExpiresAt && !isTechnicalCompleted ? (
                 <p className="mt-2 text-sm font-semibold text-slate-600 dark:text-slate-300">Available until {formatTime(technicalExpiresAt)}</p>
-              ) : (
-                <p className="mt-2 text-sm font-semibold text-slate-600 dark:text-slate-300">
-                  {isCompleted ? "Waiting for company selection." : "Complete the Aptitude Assessment first."}
-                </p>
-              )}
+              ) : null}
             </div>
           ) : null}
 
@@ -204,14 +347,18 @@ export default function StudentDashboard() {
             <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-white/10 dark:bg-white/5">
               <p className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">Assessment Pipeline</p>
               <div className="flex flex-col gap-3">
-                {assessment.rounds.map((round, index) => {
-                  const result = assessment.roundResults?.find(r => r.roundName === round);
+                {assessment.rounds.map((round) => {
+                  const result = assessment.roundResults?.find((r) => r.roundName === round);
                   const isCurrent = assessment.currentRound === round;
-                  
+                  const roundCompleted = result?.status === "Completed" ||
+                    (round === "Coding" && isCodingCompleted) ||
+                    (round === "Technical Oral" && isTechnicalCompleted) ||
+                    (round === "HR" && isHRCompleted);
+
                   return (
                     <div key={round} className="flex items-center justify-between text-sm">
                       <div className="flex items-center gap-3">
-                        {result?.status === "Completed" ? (
+                        {roundCompleted ? (
                           <CheckCircle2 className="w-5 h-5 text-emerald-500" />
                         ) : isCurrent ? (
                           <PlayCircle className="w-5 h-5 text-sky-500" />
@@ -219,7 +366,7 @@ export default function StudentDashboard() {
                           <LockKeyhole className="w-5 h-5 text-slate-400" />
                         )}
                         <span className={`font-bold ${
-                          result?.status === "Completed" ? "text-emerald-700 dark:text-emerald-400" :
+                          roundCompleted ? "text-emerald-700 dark:text-emerald-400" :
                           isCurrent ? "text-sky-700 dark:text-sky-400" :
                           "text-slate-500 dark:text-slate-400"
                         }`}>
@@ -227,9 +374,9 @@ export default function StudentDashboard() {
                         </span>
                       </div>
                       <div className="text-slate-500 dark:text-slate-400">
-                        {result?.status === "Completed" ? `(completed, score: ${result.score ?? "-"})` :
-                         isCurrent ? "(current round)" :
-                         "(locked)"}
+                        {roundCompleted ? "Completed" :
+                         isCurrent ? "In progress" :
+                         "Awaiting invitation"}
                       </div>
                     </div>
                   );
@@ -239,7 +386,7 @@ export default function StudentDashboard() {
           )}
 
           <div className={`mt-6 flex flex-col justify-between gap-4 rounded-2xl border p-5 sm:flex-row sm:items-center ${
-            isCompleted
+            isFinalCompleted
               ? "border-emerald-200 bg-emerald-50 dark:border-emerald-400/20 dark:bg-emerald-400/10"
               : isClosed
                 ? "border-rose-200 bg-rose-50 dark:border-rose-400/20 dark:bg-rose-400/10"
@@ -251,36 +398,48 @@ export default function StudentDashboard() {
                 {isClosed ? "Closed" : assessment?.assessmentStatus ?? "Pending"}
               </p>
               {isFinalCompleted ? (
-                <p className="mt-2 text-sm font-bold text-emerald-700 dark:text-emerald-200">Your assessment has been submitted successfully.</p>
-              ) : isCodingRound && !isCodingCompleted ? (
-                <p className="mt-2 text-sm font-bold text-sky-700 dark:text-sky-200">
-                  Congratulations! You qualified for the Coding Round. Click below to begin your coding assessment.
+                <p className="mt-2 text-sm font-bold text-emerald-700 dark:text-emerald-200">
+                  "All configured assessment rounds have been submitted. Please check your registered email for recruitment updates."
                 </p>
-              ) : isCompleted && hasTechnicalRound ? (
+              ) : canStartHR ? (
                 <p className="mt-2 text-sm font-bold text-sky-700 dark:text-sky-200">
-                  {canStartTechnical
-                    ? "Congratulations! You qualified for the Technical Assessment. Check your email for your private link to begin."
-                    : "Your assessment round is completed."}
+                  Congratulations! You qualified for the AI HR Interview (8 questions). Click below to begin.
+                </p>
+              ) : canStartTechnical ? (
+                <p className="mt-2 text-sm font-bold text-sky-700 dark:text-sky-200">
+                  Congratulations! You qualified for the Technical Oral Interview. Click below to begin.
+                </p>
+              ) : canStartCoding ? (
+                <p className="mt-2 text-sm font-bold text-sky-700 dark:text-sky-200">
+                  Congratulations! You qualified for the Coding Round. Click below to begin.
                 </p>
               ) : null}
-              {isClosed ? (
+              {isClosed && !isFinalCompleted ? (
                 <p className="mt-2 text-sm font-bold text-rose-700 dark:text-rose-200">
                   {isCodingRound ? "The Coding round access window has expired." : `The assessment window closed at ${formatTime(examEndAt)}.`}
                 </p>
               ) : null}
               {message ? <p className="mt-2 text-sm font-semibold text-rose-600">{message}</p> : null}
             </div>
-            {assessment?.currentRound === "HR" && hasHRRound && !isHRCompleted ? (
-              <button type="button" onClick={() => navigate("/hr")} className="inline-flex h-12 items-center gap-2 rounded-xl bg-sky-500 px-5 text-sm font-extrabold text-white"><PlayCircle className="h-5 w-5" />Start HR Round</button>
-            ) : isTechnicalCompleted ? (
-              <div className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-extrabold text-white">
-                <CheckCircle2 className="h-5 w-5" />
-                Technical Completed
-              </div>
-            ) : canStartTechnical ? (
-              <div className="inline-flex h-12 items-center gap-2 rounded-xl border border-sky-500/20 bg-sky-500/10 px-5 text-sm font-bold text-sky-700 dark:text-sky-200">
-                Check your email for the private technical round link
-              </div>
+
+            {canStartHR && assessment?.driveId ? (
+              <button
+                type="button"
+                onClick={() => navigate(`/assessment/${assessment.driveId}/hr`)}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-sky-500 px-5 text-sm font-extrabold text-white shadow-lg shadow-sky-500/20 transition hover:bg-sky-600"
+              >
+                <PlayCircle className="h-5 w-5" />
+                {hrStatus === "In Progress" ? "Continue HR Interview" : "Start HR Interview"}
+              </button>
+            ) : canStartTechnical && assessment?.driveId ? (
+              <button
+                type="button"
+                onClick={() => navigate(`/assessment/${assessment.driveId}/oral`)}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-sky-500 px-5 text-sm font-extrabold text-white shadow-lg shadow-sky-500/20 transition hover:bg-sky-600"
+              >
+                <PlayCircle className="h-5 w-5" />
+                {assessment?.technicalOralStatus === "In Progress" ? "Continue Technical Viva" : "Start Technical Interview"}
+              </button>
             ) : canStartCoding ? (
               <button
                 type="button"
@@ -288,7 +447,7 @@ export default function StudentDashboard() {
                 className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-sky-500 px-5 text-sm font-extrabold text-white shadow-lg shadow-sky-500/20 transition hover:-translate-y-0.5 hover:bg-sky-600"
               >
                 <PlayCircle className="h-5 w-5" />
-                {assessment?.codingStatus === "Started" ? "Continue Coding Round" : "Start Coding Round"}
+                {assessment?.codingStatus === "In Progress" ? "Continue Coding Round" : "Start Coding Round"}
               </button>
             ) : isFinalCompleted ? (
               <div className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-extrabold text-white">
@@ -309,9 +468,9 @@ export default function StudentDashboard() {
               >
                 <PlayCircle className="h-5 w-5" />
                 {isStarted
-                  ? `Continue Assessment`
+                  ? "Continue Assessment"
                   : canStartNow
-                    ? `Start Assessment`
+                    ? "Start Assessment"
                     : `Starts in ${formatCountdown(countdown)}`}
               </button>
             )}
@@ -341,32 +500,17 @@ function getDashboardHeading(status: string) {
 
   return {
     title: "Your invited assessment is ready.",
-    subtitle: "Review the drive details, keep an eye on the countdown, and start the active round when your assessment window opens.",
+    subtitle: "Review the drive details, keep your resume/GitHub profile updated for interviews, and start when the window opens.",
   };
 }
 
 function getTechnicalStatusLabel(status: string, canStart: boolean, isExpired: boolean) {
-  if (isExpired) {
-    return "Technical Assessment Expired";
-  }
-
-  if (status === "Completed") {
-    return "Technical Assessment Completed";
-  }
-
-  if (canStart) {
-    return "Technical Assessment Active";
-  }
-
-  if (status === "Shortlisted") {
-    return "Shortlisted / Waiting";
-  }
-
-  if (status === "In Progress") {
-    return "Technical Assessment In Progress";
-  }
-
-  return "Not Selected";
+  if (isExpired) return "Technical Assessment Expired";
+  if (status === "Completed") return "Technical Assessment Completed";
+  if (canStart) return "Technical Assessment Active";
+  if (status === "Shortlisted") return "Shortlisted / Waiting";
+  if (status === "In Progress") return "Technical Assessment In Progress";
+  return "Upcoming";
 }
 
 function formatTime(value: string) {

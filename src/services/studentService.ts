@@ -37,8 +37,6 @@ function isFallbackError(error: unknown) {
 export type RoundResult = {
   roundName: string;
   status: string;
-  score?: number | null;
-  maxScore?: number | null;
   startedAt?: string;
   completedAt?: string;
 };
@@ -58,23 +56,66 @@ export type StudentDashboardData = {
   assessmentStatus: string;
   startedAt?: string;
   completedAt?: string;
-  score?: number | null;
-  aptitudeScore?: number | null;
-  codingScore?: number | null;
   codingStatus?: string;
   codingAccessStartsAt?: string;
   codingAccessExpiresAt?: string;
-  overallScore?: number | null;
-  technicalOralScore?: number | null;
   technicalOralStatus?: string;
   technicalAssessmentStatus?: string;
   technicalAssessmentInvitedAt?: string;
   technicalAssessmentAccessStartsAt?: string;
   technicalAssessmentAccessExpiresAt?: string;
+  hrStatus?: string;
+  hrInvitedAt?: string;
+  hrAccessStartsAt?: string;
+  hrAccessExpiresAt?: string;
+  codingDurationMinutes?: number;
+  roundViolations?: Record<string, number>;
+  disqualifiedRounds?: string[];
+  profileSummary?: {
+    skills: string[];
+    githubUrl: string;
+    resumeFileName: string;
+    githubProjectsCount: number;
+    projectsSummary: string;
+    experienceSummary: string;
+  };
   currentRound?: string;
   roundResults?: RoundResult[];
-  result: string;
 };
+
+export type StudentProfileData = {
+  name: string;
+  email: string;
+  skills: string[];
+  githubUrl: string;
+  githubProjects: { name: string; description: string; language: string; url: string; stars: number }[];
+  resumeFileName: string;
+  hasResume: boolean;
+  projectsSummary: string;
+  experienceSummary: string;
+};
+
+export async function getStudentProfile() {
+  return api.get<StudentProfileData>("/students/me/profile");
+}
+
+export async function updateStudentProfile(payload: {
+  skills: string[];
+  githubUrl: string;
+  projectsSummary: string;
+  experienceSummary: string;
+  resumeFile?: File | null;
+}) {
+  const formData = new FormData();
+  formData.append("skills", JSON.stringify(payload.skills));
+  formData.append("githubUrl", payload.githubUrl);
+  formData.append("projectsSummary", payload.projectsSummary);
+  formData.append("experienceSummary", payload.experienceSummary);
+  if (payload.resumeFile) {
+    formData.append("resume", payload.resumeFile);
+  }
+  return api.put<{ message: string; profile: StudentProfileData }>("/students/me/profile", formData);
+}
 
 export type AssessmentData = {
   studentName: string;
@@ -86,8 +127,6 @@ export type AssessmentData = {
   examEndTime?: string;
   durationMinutes: number;
   assessmentStatus: string;
-  result?: string;
-  score?: number | null;
   startedAt?: string;
   examStartAt: string;
   examEndAt?: string;
@@ -96,13 +135,9 @@ export type AssessmentData = {
   rounds?: string[];
   aptitudeCutoff?: number;
   technicalOralCutoff?: number;
-  aptitudeScore?: number | null;
-  codingScore?: number | null;
   codingStatus?: string;
   codingAccessStartsAt?: string;
   codingAccessExpiresAt?: string;
-  overallScore?: number | null;
-  technicalOralScore?: number | null;
   technicalOralStatus?: string;
   technicalAssessmentStatus?: string;
   technicalAssessmentInvitedAt?: string;
@@ -163,14 +198,6 @@ export async function saveAssessmentAnswers(driveId: string, answers: Record<str
 
 export interface SubmitAssessmentResponse {
   message?: string;
-  result: string;
-  score: number;
-  maxScore?: number;
-  percentage?: number;
-  completedAt: string;
-  isAptitudeQualified?: boolean;
-  qualifiedForOral?: boolean;
-  nextRound?: string | null;
 }
 
 export async function submitAssessment(score: number, answers: Record<string, string>) {
@@ -179,7 +206,7 @@ export async function submitAssessment(score: number, answers: Record<string, st
     return await api.post<SubmitAssessmentResponse>("/students/assessment/complete", { answers });
   } catch (error) {
     if (isFallbackError(error)) {
-      return { data: { result: "Pending", score: 0, completedAt: new Date().toISOString(), qualifiedForOral: false } } as { data: SubmitAssessmentResponse };
+      return { data: { message: "Your assessment has been submitted successfully. Please check your registered email for recruitment updates." } } as { data: SubmitAssessmentResponse };
     }
 
     throw error;

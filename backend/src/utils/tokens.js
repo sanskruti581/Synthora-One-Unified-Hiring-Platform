@@ -63,6 +63,18 @@ export function getExamStartDate(examDate, examTime, timeZone = "Asia/Kolkata") 
       const zonedAsUtc = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute));
       timestamp += targetUtc - zonedAsUtc;
     }
+    const resolvedParts = Object.fromEntries(
+      formatter.formatToParts(new Date(timestamp)).map(({ type, value }) => [type, value]),
+    );
+    if (
+      Number(resolvedParts.year) !== Number(year)
+      || Number(resolvedParts.month) !== Number(month)
+      || Number(resolvedParts.day) !== Number(day)
+      || Number(resolvedParts.hour) !== Number(hours)
+      || Number(resolvedParts.minute) !== Number(minutes)
+    ) {
+      return new Date(NaN);
+    }
     return new Date(timestamp);
   } catch {
     return new Date(NaN);

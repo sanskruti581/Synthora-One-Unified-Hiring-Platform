@@ -239,15 +239,44 @@ function dedupeStudents(students) {
   return [...studentByEmail.values()];
 }
 
-export async function parseStudentFile(buffer, filename = "") {
+function invalidEmailsFromRows(rows) {
+  const invalid = new Map();
+
+  for (const row of rows) {
+    const emailFields = Object.entries(row).filter(([key]) => emailKeys.includes(normalizeKey(key)));
+    const candidates = emailFields.length
+      ? emailFields.map(([, value]) => String(value ?? "").trim()).filter(Boolean)
+      : Object.values(row).map((value) => String(value ?? "").trim()).filter((value) => value.includes("@"));
+
+    for (const email of candidates) {
+      if (extractEmails(email).length > 0) continue;
+      const key = email.toLowerCase();
+      if (!invalid.has(key)) {
+        invalid.set(key, {
+          email,
+          name: extractCandidateNameFromRow(row, email),
+          reason: "Invalid email address",
+        });
+      }
+    }
+  }
+
+  return [...invalid.values()];
+}
+
+export async function parseStudentFileDetailed(buffer, filename = "") {
   const isCsv = filename.toLowerCase().endsWith(".csv");
   const table = isCsv ? parseCsv(buffer, { skip_empty_lines: true, trim: true }) : await readXlsxFile(buffer);
   const rows = rowsFromTable(table);
   const students = dedupeStudents([...studentsFromRows(rows), ...studentsFromRawValues(table)]);
 
-  if (students.length > 0) {
-    return students;
-  }
+  return {
+    students: students.length > 0 ? students : studentsFromRawValues(table),
+    invalidEmails: invalidEmailsFromRows(rows),
+  };
+}
 
-  return studentsFromRawValues(table);
+export async function parseStudentFile(buffer, filename = "") {
+  const { students } = await parseStudentFileDetailed(buffer, filename);
+  return students;
 }
