@@ -192,11 +192,25 @@ export default function StudentDashboard() {
 
   return (
     <main className="min-h-screen bg-synthora-radial px-5 py-6 font-inter text-slate-950 transition dark:bg-none dark:bg-slate-950 dark:text-white sm:px-8">
-      <header className="mx-auto flex max-w-6xl items-center justify-between">
+      <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4">
         <a href="/" className="flex items-center gap-3">
           <img src={logo} alt="" className="h-10 w-10" />
           <span className="text-xl font-extrabold">Synthora.AI</span>
         </a>
+        <nav aria-label="Student navigation" className="order-3 flex w-full items-center gap-2 sm:order-none sm:w-auto">
+          <a
+            href="#my-assessment"
+            className="rounded-full px-3 py-2 text-sm font-bold text-slate-600 transition hover:bg-white/70 hover:text-sky-700 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-sky-300"
+          >
+            My Assessment
+          </a>
+          <a
+            href="#interview-profile"
+            className="rounded-full px-3 py-2 text-sm font-bold text-slate-600 transition hover:bg-white/70 hover:text-sky-700 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-sky-300"
+          >
+            Interview Profile
+          </a>
+        </nav>
         <ThemeToggle />
       </header>
 
@@ -210,8 +224,9 @@ export default function StudentDashboard() {
 
           {/* Candidate Profile Card for Personalized AI Technical & HR Interviews */}
           <form
+            id="interview-profile"
             onSubmit={handleSaveProfile}
-            className="rounded-3xl border border-white/70 bg-white/[0.88] p-5 shadow-glass backdrop-blur-2xl dark:border-white/10 dark:bg-white/10 space-y-4"
+            className="scroll-mt-24 rounded-3xl border border-white/70 bg-white/[0.88] p-5 shadow-glass backdrop-blur-2xl dark:border-white/10 dark:bg-white/10 space-y-4"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -301,10 +316,11 @@ export default function StudentDashboard() {
         </div>
 
         <motion.div
+          id="my-assessment"
           initial={{ opacity: 0, y: 24, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.5 }}
-          className="rounded-3xl border border-white/70 bg-white/[0.88] p-5 shadow-glass backdrop-blur-2xl dark:border-white/10 dark:bg-white/10 sm:p-7"
+          className="scroll-mt-24 rounded-3xl border border-white/70 bg-white/[0.88] p-5 shadow-glass backdrop-blur-2xl dark:border-white/10 dark:bg-white/10 sm:p-7"
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <InfoTile icon={Building2} label="Company Name" value={assessment?.companyName ?? "-"} />

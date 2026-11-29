@@ -1,15 +1,13 @@
-import { Link, NavLink, useNavigate } from "react-router-dom";
-import { BarChart3, BriefcaseBusiness, Building2, ClipboardList, LogOut, PanelLeft, Trophy, UserRound } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { BarChart3, BriefcaseBusiness, Building2, ClipboardList, LogOut, PanelLeft } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import ThemeToggle from "../components/ThemeToggle";
 import logo from "../../images/logo.png";
 
 const sidebarItems = [
   { label: "Dashboard", to: "/company/dashboard", icon: BarChart3 },
+  { label: "Hiring Drives", to: "/company/dashboard#hiring-drives", icon: ClipboardList },
   { label: "Create Hiring Drive", to: "/company/create-drive", icon: BriefcaseBusiness },
-  { label: "Previous Drives", to: "/company/dashboard", icon: ClipboardList },
-  { label: "Results", to: "/company/dashboard", icon: Trophy },
-  { label: "Profile", to: "/company/dashboard", icon: UserRound },
 ];
 
 type DashboardLayoutProps = {
@@ -21,6 +19,13 @@ type DashboardLayoutProps = {
 export default function DashboardLayout({ title, subtitle, children }: DashboardLayoutProps) {
   const [isOpen, setIsOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (location.pathname === "/company/dashboard" && location.hash) {
+      document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [location.hash, location.pathname]);
 
   const handleLogout = () => {
     window.localStorage.removeItem("synthora-token");
@@ -43,22 +48,24 @@ export default function DashboardLayout({ title, subtitle, children }: Dashboard
         <nav className="grid gap-2">
           {sidebarItems.map((item) => {
             const Icon = item.icon;
+            const isActive = item.to.includes("#")
+              ? location.pathname === "/company/dashboard" && location.hash === "#hiring-drives"
+              : location.pathname === item.to && !location.hash;
             return (
-              <NavLink
+              <Link
                 key={item.label}
                 to={item.to}
                 onClick={() => setIsOpen(false)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition ${
-                    isActive
-                      ? "bg-synthora-blue text-white shadow-[0_14px_30px_rgba(37,99,235,.24)]"
-                      : "text-synthora-muted hover:bg-blue-50 hover:text-synthora-blue"
-                  }`
-                }
+                aria-current={isActive ? "page" : undefined}
+                className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition ${
+                  isActive
+                    ? "bg-synthora-blue text-white shadow-[0_14px_30px_rgba(37,99,235,.24)]"
+                    : "text-synthora-muted hover:bg-blue-50 hover:text-synthora-blue"
+                }`}
               >
                 <Icon className="h-5 w-5" />
                 {item.label}
-              </NavLink>
+              </Link>
             );
           })}
         </nav>
