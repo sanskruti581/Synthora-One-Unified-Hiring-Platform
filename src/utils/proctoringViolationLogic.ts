@@ -12,6 +12,7 @@ export interface ProctoringViolationState {
 
 export interface ProctoringConfig {
   warningThreshold: number;
+  finalWarningThreshold?: number;
   autoSubmitThreshold: number;
   warningGracePeriodMs: number;
 }
@@ -27,7 +28,8 @@ export function isScreenshotShortcut(event: Pick<KeyboardEvent, "code" | "key" |
 
 export const DEFAULT_PROCTORING_CONFIG: ProctoringConfig = {
   warningThreshold: 1,
-  autoSubmitThreshold: 2,
+  finalWarningThreshold: 2,
+  autoSubmitThreshold: 3, // Max 2 violations allowed; 3rd triggers termination/disqualification
   warningGracePeriodMs: 5000,
 };
 
@@ -71,10 +73,12 @@ export function evaluateViolationState(
   const nextViolationCount = previousState.violationCount + 1;
   const shouldAutoSubmit = nextViolationCount >= config.autoSubmitThreshold && !previousState.autoSubmitted;
 
-  let warningLevel: "none" | "warning" | "auto-submit" = "none";
+  let warningLevel: "none" | "warning" | "final-warning" | "auto-submit" = "none";
 
   if (shouldAutoSubmit) {
     warningLevel = "auto-submit";
+  } else if (nextViolationCount >= (config.finalWarningThreshold ?? 2)) {
+    warningLevel = "final-warning";
   } else if (nextViolationCount >= config.warningThreshold) {
     warningLevel = "warning";
   }
@@ -86,4 +90,15 @@ export function evaluateViolationState(
     event,
     autoSubmitted: previousState.autoSubmitted || shouldAutoSubmit,
   };
+}
+
+export function formatViolationBanner(violationCount: number, maxAllowed = 2, rawReason = "") {
+  const base = rawReason ? `${rawReason} ` : "";
+  if (violationCount <= 1) {
+    return `${base}Warning (1/${maxAllowed}): Leaving the assessment screen or switching tabs is prohibited.`;
+  }
+  if (violationCount === 2) {
+    return `${base}Final Warning (2/${maxAllowed}): One more screen violation will terminate and disqualify this round.`;
+  }
+  return `${base}Policy Limit Exceeded (${violationCount}/${maxAllowed}): This round has been terminated due to repeated screen violations.`;
 }

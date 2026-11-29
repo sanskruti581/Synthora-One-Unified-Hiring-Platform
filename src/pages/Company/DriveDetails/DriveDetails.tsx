@@ -1,14 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Download, Mail, RefreshCw, MessageSquare, UserCheck, CalendarClock, X, type LucideIcon } from "lucide-react";
+import { Download, Mail, RefreshCw, MessageSquare, UserCheck, CalendarClock, Code2, X, ClipboardList, type LucideIcon } from "lucide-react";
 import DashboardLayout from "../../../layouts/DashboardLayout";
 import OralInterviewModal from "../../../components/OralInterviewModal";
+import HRInterviewModal from "../../../components/HRInterviewModal";
+import CodingConfigEditor, { createEmptyCodingQuestion } from "../../../components/CodingConfigEditor";
 import {
   downloadDriveFile,
   getHiringDriveDetails,
   sendReminderEmails,
   selectForTechnicalAssessment,
+  inviteForHRInterview,
+  resendCodingInvitation,
+  setCandidateFinalDecision,
   updateDriveSchedule,
+  updateDriveCodingConfig,
+  type CodingQuestionInput,
   type DriveStats,
   type DriveStudent,
   type HiringDrive,
@@ -37,7 +44,19 @@ export default function DriveDetails() {
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [selectedStudentForOral, setSelectedStudentForOral] = useState<{ id: string; name: string } | null>(null);
+  const [selectedStudentForHR, setSelectedStudentForHR] = useState<{ id: string; name: string } | null>(null);
   const [invitingStudentId, setInvitingStudentId] = useState<string | null>(null);
+  const [codingQuestions, setCodingQuestions] = useState<CodingQuestionInput[]>([]);
+
+  // Coding Config Edit Modal States
+  const [showCodingModal, setShowCodingModal] = useState(false);
+  const [editCodingEnabled, setEditCodingEnabled] = useState(false);
+  const [editCodingTimeLimit, setEditCodingTimeLimit] = useState("45");
+  const [editCodingCutoff, setEditCodingCutoff] = useState("0");
+  const [editAllowedLanguages, setEditAllowedLanguages] = useState<string[]>(["c", "cpp", "java", "python", "javascript"]);
+  const [editCodingQuestions, setEditCodingQuestions] = useState<CodingQuestionInput[]>([]);
+  const [isSavingCoding, setIsSavingCoding] = useState(false);
+  const [codingEditError, setCodingEditError] = useState("");
 
   // Schedule Modification States
   const [showScheduleModal, setShowScheduleModal] = useState(false);
@@ -54,6 +73,7 @@ export default function DriveDetails() {
     setDrive(response.data.drive);
     setStats(response.data.stats);
     setStudents(response.data.students);
+    setCodingQuestions(response.data.codingQuestions || []);
   };
 
   useEffect(() => {
@@ -79,7 +99,7 @@ export default function DriveDetails() {
     return students.filter((student) => student.result === filter);
   }, [filter, students]);
 
-  const invitationsSent = useMemo(() => students.filter((student) => student.emailSent).length, [students]);
+  const emailsAccepted = useMemo(() => students.filter((student) => student.emailSent).length, [students]);
   const loggedInStudents = useMemo(() => students.filter((student) => student.assessmentStatus === "Logged In").length, [students]);
   const startedStudents = useMemo(() => students.filter((student) => student.assessmentStatus === "Started").length, [students]);
   const waitingStudents = loggedInStudents;
@@ -90,7 +110,7 @@ export default function DriveDetails() {
   const handleReminder = async () => {
     setMessage("");
     const response = await sendReminderEmails(driveId);
-    setMessage(`${response.data.message}. Sent: ${response.data.sent}, failed: ${response.data.failed}, total: ${response.data.total}.`);
+    setMessage(`${response.data.message}. Accepted by provider: ${response.data.sent}, failed: ${response.data.failed}, total: ${response.data.total}.`);
     await loadDetails();
   };
 
@@ -108,18 +128,131 @@ export default function DriveDetails() {
     await downloadDriveFile(driveId, type, filename);
   };
 
-  const handleTechnicalInvite = async (student: DriveStudent) => {
+  const handleTechnicalInvite = async (student: DriveStudent, forceResend = false) => {
     setMessage("");
     setInvitingStudentId(student._id);
 
     try {
-      const response = await selectForTechnicalAssessment(driveId, student._id);
-      setMessage(`${student.studentName || student.email} selected for Technical Assessment. ${response.data.technicalAssessmentEmailSent ? "Email sent." : `Email status: ${response.data.technicalAssessmentEmailStatus}.`}`);
+      const response = await selectForTechnicalAssessment(driveId, student._id, forceResend);
+      setMessage(`${student.studentName || student.email}: ${response.data.message || `Technical invitation email status: ${response.data.technicalAssessmentEmailStatus}.`}`);
       await loadDetails();
     } catch {
-      setMessage("Unable to select this student for Technical Assessment.");
+      setMessage("Unable to send the Technical Assessment invitation.");
     } finally {
       setInvitingStudentId(null);
+    }
+  };
+
+  const handleHRInvite = async (student: DriveStudent, forceResend = false) => {
+    setMessage("");
+    setInvitingStudentId(student._id);
+    try {
+      const response = await inviteForHRInterview(driveId, student._id, forceResend);
+      setMessage(response.data.message || `${student.studentName || student.email} invited to HR Interview.`);
+      await loadDetails();
+    } catch {
+      setMessage("Unable to send the HR Interview invitation.");
+    } finally {
+      setInvitingStudentId(null);
+    }
+  };
+
+  const handleCodingInviteRetry = async (student: DriveStudent) => {
+    setMessage("");
+    setInvitingStudentId(student._id);
+    try {
+      const response = await resendCodingInvitation(driveId, student._id);
+      setMessage(response.data.message);
+      await loadDetails();
+    } catch (error: unknown) {
+      const errorMessage = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setMessage(errorMessage || "Unable to resend the Coding invitation.");
+      await loadDetails();
+    } finally {
+      setInvitingStudentId(null);
+    }
+  };
+
+  const handleFinalDecision = async (student: DriveStudent, decision: "Selected" | "Not Selected") => {
+    const retryEmail = decision === "Selected"
+      ? student.finalSelectionEmailStatus === "failed"
+      : student.notSelectedEmailStatus === "failed";
+    const candidateName = student.studentName || student.email;
+    const action = retryEmail
+      ? `retry the decision email to ${candidateName}`
+      : `mark ${candidateName} as ${decision}`;
+    if (!window.confirm(`Are you sure you want to ${action}?`)) return;
+
+    setMessage("");
+    setInvitingStudentId(student._id);
+    try {
+      const response = await setCandidateFinalDecision(driveId, student._id, decision, retryEmail);
+      setMessage(response.data.message);
+      await loadDetails();
+    } catch (error: unknown) {
+      const errorMessage = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setMessage(errorMessage || `Unable to record the ${decision.toLowerCase()} decision.`);
+      await loadDetails();
+    } finally {
+      setInvitingStudentId(null);
+    }
+  };
+
+  const openCodingModal = () => {
+    if (!drive) return;
+    setEditCodingEnabled(Boolean(drive.codingConfig?.enabled || drive.rounds.includes("Coding")));
+    setEditCodingTimeLimit(String(drive.codingConfig?.timeLimitMinutes ?? drive.codingDurationMinutes ?? 45));
+    setEditCodingCutoff(String(drive.codingCutoff ?? 0));
+    setEditAllowedLanguages(
+      drive.codingConfig?.allowedLanguages?.length
+        ? drive.codingConfig.allowedLanguages
+        : ["c", "cpp", "java", "python", "javascript"]
+    );
+    const mappedQuestions: CodingQuestionInput[] = codingQuestions.length > 0
+      ? codingQuestions.map((q) => ({
+          ...q,
+          constraints: Array.isArray(q.constraints) ? (q.constraints as unknown as string[]).join("\n") : String(q.constraints || ""),
+          problemStatement: q.problemStatement || q.description || "",
+          instructions: q.instructions || q.description || "",
+          sampleInput: q.sampleInput || "",
+          sampleOutput: q.sampleOutput || "",
+          sampleExplanation: q.sampleExplanation || "",
+          allowedLanguages: q.allowedLanguages?.length ? q.allowedLanguages : ["c", "cpp", "java", "python", "javascript"],
+          testCases: (q.testCases || []).map((tc) => ({
+            input: tc.input || "",
+            expectedOutput: tc.expectedOutput || "",
+            isHidden: Boolean(tc.isHidden),
+            weightage: Number(tc.weightage || 0),
+          })),
+        }))
+      : [createEmptyCodingQuestion()];
+    setEditCodingQuestions(mappedQuestions);
+    setCodingEditError("");
+    setShowCodingModal(true);
+  };
+
+  const handleSaveCodingConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingCoding(true);
+    setCodingEditError("");
+    try {
+      await updateDriveCodingConfig(driveId, {
+        codingConfig: {
+          enabled: editCodingEnabled,
+          allowedLanguages: editAllowedLanguages,
+          timeLimitMinutes: Number(editCodingTimeLimit) || 45,
+          codingCutoff: Number(editCodingCutoff) || 0,
+        },
+        codingQuestions: editCodingEnabled ? editCodingQuestions : [],
+      });
+      setMessage("Coding Round configuration and test cases updated in MongoDB!");
+      setShowCodingModal(false);
+      await loadDetails();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || "Failed to update coding configuration.";
+      setCodingEditError(msg);
+    } finally {
+      setIsSavingCoding(false);
     }
   };
 
@@ -153,18 +286,18 @@ export default function DriveDetails() {
         examDate: editExamDate,
         examTime: editExamTime,
         timeZone: drive?.timeZone || "Asia/Kolkata",
-        examEndTime: editExamEndTime || undefined,
+        examEndTime: editExamEndTime,
         durationMinutes: Number(editDurationMinutes) || drive?.durationMinutes || 60,
         notifyStudents,
       });
 
-      setMessage(
-        `Exam schedule updated to ${editExamDate} (${editExamTime}${editExamEndTime ? ` - ${editExamEndTime}` : ""})! ${
-          notifyStudents && res.data.notifiedStudents !== undefined
-            ? `Updated invitations sent to ${res.data.notifiedStudents} student(s).`
-            : ""
-        }`
-      );
+      const notificationFailures = res.data.notificationFailures || [];
+      const notificationSummary = notifyStudents
+        ? ` Invitation emails accepted: ${res.data.notifiedStudents ?? 0}; failed: ${notificationFailures.length}.${notificationFailures.length
+          ? ` Failed: ${notificationFailures.map(({ email, error }) => `${email} (${error})`).join("; ")}.`
+          : ""}`
+        : "";
+      setMessage(`Exam schedule saved to ${editExamDate} (${editExamTime}${editExamEndTime ? ` - ${editExamEndTime}` : ""}).${notificationSummary}`);
       setShowScheduleModal(false);
       await loadDetails();
     } catch (err: unknown) {
@@ -229,7 +362,16 @@ export default function DriveDetails() {
             </div>
             <Detail label="Duration" value={`${drive.durationMinutes} minutes`} />
             <Detail label="Interview Rounds" value={drive.rounds.join(", ")} />
-            <Detail label="Aptitude Cutoff" value={String(drive.aptitudeCutoff)} />
+            <Detail label="Aptitude Cutoff" value={`${drive.aptitudeCutoff}%`} />
+            {drive.rounds.includes("Coding") && (
+              <Detail
+                label="Coding Configuration"
+                value={`${codingQuestions.length} Question(s) | ${drive.codingConfig?.timeLimitMinutes ?? drive.codingDurationMinutes ?? 45} min | Cutoff: ${drive.codingCutoff ?? 0}`}
+              />
+            )}
+            {drive.requiredSkills && drive.requiredSkills.length > 0 && (
+              <Detail label="Required Skills" value={drive.requiredSkills.join(", ")} />
+            )}
             {drive.lastRegistrationDate ? <Detail label="Registration Deadline" value={drive.lastRegistrationDate} /> : null}
             <Detail label="Job Description" value={drive.jobDescriptionFile?.originalName ?? "Not uploaded"} />
             <Detail label="Uploaded Excel" value={drive.studentFile?.originalName ?? "Not uploaded"} />
@@ -237,6 +379,7 @@ export default function DriveDetails() {
 
           <div className="mt-5 flex flex-wrap gap-3">
             <ActionButton label="Modify Exam Time" icon={CalendarClock} onClick={openScheduleModal} />
+            <ActionButton label="Edit Coding Config" icon={Code2} onClick={openCodingModal} />
             <ActionButton label="Download JD" icon={Download} onClick={() => handleDownload("jd")} />
             <ActionButton label="Download Uploaded Excel" icon={Download} onClick={() => handleDownload("students-file")} />
             <ActionButton label="Send Reminder Email" icon={Mail} onClick={handleReminder} />
@@ -249,7 +392,7 @@ export default function DriveDetails() {
 
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <Stat label="Total Students" value={stats.studentsInvited} />
-          <Stat label="Invitations Sent" value={invitationsSent} />
+          <Stat label="Emails Accepted by Provider" value={emailsAccepted} />
           <Stat label="Logged In" value={loggedInStudents} />
           <Stat label="Waiting" value={waitingStudents} />
           <Stat label="Assessment Started" value={startedStudents} />
@@ -287,11 +430,12 @@ export default function DriveDetails() {
           </div>
 
           <div className="mt-5 overflow-x-auto rounded-xl border border-synthora-border">
-            <table className="min-w-[1500px] w-full text-left text-sm">
+            <table className="min-w-[1650px] w-full text-left text-sm">
               <thead className="bg-blue-50/80 text-xs uppercase text-synthora-muted">
                 <tr>
                   <th className="px-4 py-3 font-extrabold">Student</th>
                   <th className="px-4 py-3 font-extrabold">Submission</th>
+                  <th className="px-4 py-3 font-extrabold">Recruitment Stage</th>
                   <th className="px-4 py-3 font-extrabold">Started At</th>
                   <th className="px-4 py-3 font-extrabold">Submitted At</th>
                   <th className="px-4 py-3 font-extrabold">Time Spent</th>
@@ -301,7 +445,9 @@ export default function DriveDetails() {
                   <th className="px-4 py-3 font-extrabold">Apt. Result</th>
                   <th className="px-4 py-3 font-extrabold">Coding Score</th>
                   <th className="px-4 py-3 font-extrabold">Oral Score</th>
-                  <th className="px-4 py-3 font-extrabold">Final Result</th>
+                  <th className="px-4 py-3 font-extrabold">HR Score</th>
+                  <th className="px-4 py-3 font-extrabold">Violations</th>
+                  <th className="px-4 py-3 font-extrabold">Final Decision</th>
                   <th className="px-4 py-3 font-extrabold">Actions</th>
                 </tr>
               </thead>
@@ -312,6 +458,11 @@ export default function DriveDetails() {
                     <td className="px-4 py-3">
                       <p className="font-bold text-synthora-text">{student.studentName || "Student"}</p>
                       <p className="text-xs text-synthora-muted mt-0.5">{student.email}</p>
+                      {!student.emailSent && student.emailError ? (
+                        <p className="mt-1 max-w-xs text-[10px] font-semibold text-rose-600" title={student.emailError}>
+                          Invitation email failed: {student.emailError}
+                        </p>
+                      ) : null}
                       <span className="inline-block mt-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-extrabold text-synthora-blue">
                         {student.currentRound ?? "Aptitude"}
                       </span>
@@ -325,6 +476,12 @@ export default function DriveDetails() {
                         "bg-slate-100 text-slate-500"
                       }`}>
                         {student.submissionStatus ?? student.assessmentStatus}
+                      </span>
+                    </td>
+
+                    <td className="px-4 py-3">
+                      <span className="inline-block rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-extrabold text-indigo-700">
+                        {student.recruitmentStage || student.currentRound || "Invited"}
                       </span>
                     </td>
 
@@ -382,7 +539,12 @@ export default function DriveDetails() {
 
                     {/* Coding score */}
                     <td className="px-4 py-3 font-bold text-indigo-600">
-                      {student.codingScore != null ? student.codingScore : "-"}
+                      {student.codingScore != null ? (
+                        <div>
+                          <span>{student.codingScore}</span>
+                          <span className="ml-1.5 text-[10px] font-extrabold text-slate-500">{student.codingRoundStatus || ""}</span>
+                        </div>
+                      ) : student.codingRoundStatus || "-"}
                     </td>
 
                     {/* Technical oral score */}
@@ -399,21 +561,73 @@ export default function DriveDetails() {
                       ) : "-"}
                     </td>
 
+                    {/* HR score */}
+                    <td className="px-4 py-3">
+                      {student.hrScore != null ? (
+                        <div>
+                          <span className="font-bold text-emerald-600">{student.hrScore}/100</span>
+                          <span className={`ml-1.5 text-[10px] font-extrabold ${
+                            student.hrPassed ? "text-emerald-600" : "text-rose-600"
+                          }`}>
+                            {student.hrPassed ? "✓ Pass" : "✗ Fail"}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-slate-400">{student.hrStatus || "-"}</span>
+                      )}
+                    </td>
+
+                    {/* Round Violations */}
+                    <td className="px-4 py-3 text-xs">
+                      {student.roundViolations && Object.keys(student.roundViolations).length > 0 ? (
+                        <div className="space-y-0.5">
+                          {Object.entries(student.roundViolations).map(([roundKey, count]) => (
+                            <div key={roundKey} className="font-semibold text-amber-700">
+                              {roundKey}: {count}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">0</span>
+                      )}
+                    </td>
+
                     {/* Final result */}
                     <td className="px-4 py-3">
                       <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-extrabold ${
-                        student.result === "Qualified" ? "bg-emerald-50 text-emerald-600" :
+                        (student.finalSelectionStatus || student.result) === "Selected" ? "bg-emerald-50 text-emerald-600" :
+                        (student.finalSelectionStatus || student.result) === "Not Selected" ||
                         student.result === "Rejected" ? "bg-rose-50 text-rose-600" :
                         "bg-slate-100 text-slate-600"
                       }`}>
-                        {student.result}
+                        {student.finalSelectionStatus || student.result}
                       </span>
                     </td>
 
                     {/* Actions */}
                     <td className="px-4 py-3">
                       <div className="flex flex-col gap-1.5">
-                        {canSelectForTechnical(student, drive?.rounds) ? (
+                        {student.codingEmailStatus === "failed" && student.codingRoundStatus !== "Qualified" && student.codingStatus !== "Completed" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleCodingInviteRetry(student)}
+                            disabled={invitingStudentId === student._id}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 transition hover:bg-amber-100 disabled:opacity-60"
+                          >
+                            Retry Coding Invitation
+                          </button>
+                        ) : null}
+                        {student.technicalAssessmentEmailStatus === "failed" && student.technicalAssessmentStatus !== "Completed" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleTechnicalInvite(student, true)}
+                            disabled={invitingStudentId === student._id}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 transition hover:bg-amber-100 disabled:opacity-60"
+                          >
+                            Retry Technical Invitation
+                          </button>
+                        ) : null}
+                        {canSelectForTechnical(student, drive?.rounds) && student.technicalAssessmentEmailStatus !== "failed" ? (
                           <button
                             type="button"
                             onClick={() => handleTechnicalInvite(student)}
@@ -436,6 +650,78 @@ export default function DriveDetails() {
                         ) : !canSelectForTechnical(student, drive?.rounds) ? (
                           <span className="text-xs text-slate-400">{getTechnicalActionText(student, drive?.rounds)}</span>
                         ) : null}
+                        {student.hrScore !== null && student.hrScore !== undefined ? (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedStudentForHR({ id: student._id, name: student.studentName || student.email })}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100 transition shadow-sm"
+                          >
+                            <ClipboardList className="h-3.5 w-3.5" />
+                            View HR Report
+                          </button>
+                        ) : drive?.rounds?.includes("HR") && canInviteHR(student, drive.rounds) && student.hrStatus === "Not Selected" && student.hrEmailStatus !== "failed" && student.result !== "Rejected" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleHRInvite(student)}
+                            disabled={invitingStudentId === student._id}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100 transition"
+                          >
+                            <UserCheck className="h-3.5 w-3.5" />
+                            Invite to HR
+                          </button>
+                        ) : null}
+                        {student.hrEmailStatus === "failed" && student.hrStatus !== "Completed" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleHRInvite(student, true)}
+                            disabled={invitingStudentId === student._id}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 transition hover:bg-amber-100 disabled:opacity-60"
+                          >
+                            Retry HR Invitation
+                          </button>
+                        ) : null}
+                        {student.finalSelectionStatus === "Pending" && canFinalizeCandidate(student, drive?.rounds) ? (
+                          <button
+                            type="button"
+                            onClick={() => handleFinalDecision(student, "Selected")}
+                            disabled={invitingStudentId === student._id}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-60"
+                          >
+                            <UserCheck className="h-3.5 w-3.5" />
+                            Select Final
+                          </button>
+                        ) : null}
+                        {student.finalSelectionStatus === "Pending" && hasCompletedAnyRound(student) && student.result !== "Rejected" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleFinalDecision(student, "Not Selected")}
+                            disabled={invitingStudentId === student._id}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-60"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            Not Selected
+                          </button>
+                        ) : null}
+                        {student.finalSelectionStatus === "Selected" && student.finalSelectionEmailStatus === "failed" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleFinalDecision(student, "Selected")}
+                            disabled={invitingStudentId === student._id}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 transition hover:bg-amber-100 disabled:opacity-60"
+                          >
+                            Retry Selection Email
+                          </button>
+                        ) : null}
+                        {student.finalSelectionStatus === "Not Selected" && student.notSelectedEmailStatus === "failed" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleFinalDecision(student, "Not Selected")}
+                            disabled={invitingStudentId === student._id}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 transition hover:bg-amber-100 disabled:opacity-60"
+                          >
+                            Retry Update Email
+                          </button>
+                        ) : null}
                       </div>
                     </td>
                   </tr>
@@ -454,6 +740,73 @@ export default function DriveDetails() {
           onClose={() => setSelectedStudentForOral(null)}
         />
       ) : null}
+
+      {selectedStudentForHR ? (
+        <HRInterviewModal
+          driveId={driveId}
+          studentId={selectedStudentForHR.id}
+          studentName={selectedStudentForHR.name}
+          onClose={() => setSelectedStudentForHR(null)}
+        />
+      ) : null}
+
+      {showCodingModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-synthora-border pb-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-synthora-text">Edit Coding Round Configuration</h3>
+                <p className="text-xs text-synthora-muted">{drive.driveName} • Changes persist directly to MongoDB</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCodingModal(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {codingEditError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700">
+                {codingEditError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveCodingConfig} className="space-y-4">
+              <CodingConfigEditor
+                codingEnabled={editCodingEnabled}
+                onToggleCoding={setEditCodingEnabled}
+                codingTimeLimitMinutes={editCodingTimeLimit}
+                onChangeTimeLimit={setEditCodingTimeLimit}
+                codingCutoff={editCodingCutoff}
+                onChangeCutoff={setEditCodingCutoff}
+                allowedLanguages={editAllowedLanguages}
+                onChangeAllowedLanguages={setEditAllowedLanguages}
+                questions={editCodingQuestions}
+                onChangeQuestions={setEditCodingQuestions}
+              />
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowCodingModal(false)}
+                  className="h-11 rounded-xl border border-synthora-border px-5 text-xs font-bold text-synthora-muted hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingCoding}
+                  className="h-11 rounded-xl bg-synthora-blue px-6 text-xs font-extrabold text-white hover:bg-synthora-blue-hover disabled:opacity-60"
+                >
+                  {isSavingCoding ? "Saving..." : "Save Coding Configuration"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {showScheduleModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm animate-in fade-in duration-150">
@@ -607,6 +960,38 @@ function canSelectForTechnical(student: DriveStudent, driveRounds?: string[]) {
   }
 
   return true;
+}
+
+function roundHasPassed(student: DriveStudent, round: string) {
+  const normalized = round.toLowerCase().replace(/[^a-z]/g, "");
+  if (normalized.includes("aptitude")) return student.aptitudePassed === true;
+  if (normalized.includes("coding")) return student.codingPassed === true;
+  if (normalized.includes("technical") || normalized.includes("oral") || normalized.includes("viva")) {
+    return student.technicalOralPassed === true;
+  }
+  if (normalized.includes("hr")) return student.hrPassed === true;
+  return false;
+}
+
+function canFinalizeCandidate(student: DriveStudent, driveRounds?: string[]) {
+  return Boolean(driveRounds?.length && driveRounds.every((round) => roundHasPassed(student, round)));
+}
+
+function canInviteHR(student: DriveStudent, driveRounds: string[]) {
+  const hrIndex = driveRounds.findIndex((round) => {
+    const normalized = round.toLowerCase().replace(/[^a-z]/g, "");
+    return normalized.includes("hr");
+  });
+  return hrIndex >= 0 && driveRounds.slice(0, hrIndex).every((round) => roundHasPassed(student, round));
+}
+
+function hasCompletedAnyRound(student: DriveStudent) {
+  return Boolean(
+    student.aptitudePassed !== null && student.aptitudePassed !== undefined ||
+    student.codingScore !== null && student.codingScore !== undefined ||
+    student.technicalOralScore !== null && student.technicalOralScore !== undefined ||
+    student.hrScore !== null && student.hrScore !== undefined
+  );
 }
 
 function getTechnicalActionText(student: DriveStudent, driveRounds?: string[]) {

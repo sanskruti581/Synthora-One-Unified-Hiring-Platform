@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,12 +8,12 @@ import {
   CameraOff,
   CheckCircle2,
   Clock3,
-  Home,
   ShieldCheck,
   XCircle,
 } from "lucide-react";
 import { getAssessment, saveAssessmentAnswers, startAssessmentForDrive, submitAssessment, type AssessmentData } from "../../services/studentService";
-import { logProctoringEvent } from "../../services/proctoringService";
+import { useRoundProctoring } from "../../hooks/useRoundProctoring";
+import { useTabFocusMonitor } from "../../hooks/useTabFocusMonitor";
 import api from "../../services/api";
 import logo from "../../../images/logo.png";
 
@@ -24,13 +24,6 @@ interface AptitudeQuestion {
   options: string[];
   marks: number;
   category: string;
-}
-
-interface ProctoringViolation {
-  id: number;
-  type: string;
-  message: string;
-  timestamp: string;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -64,7 +57,6 @@ async function fetchAptitudeQuestions(driveId: string): Promise<AptitudeQuestion
 // ── Component ─────────────────────────────────────────────────────────────────
 export default function Assessment() {
   const { driveId = "" } = useParams();
-  const navigate = useNavigate();
 
   // Assessment data
   const [assessment, setAssessment] = useState<AssessmentData | null>(null);
@@ -94,17 +86,10 @@ export default function Assessment() {
   const [showWarning, setShowWarning] = useState(false);
 
   // Proctoring
-  const [proctoringViolations, setProctoringViolations] = useState<ProctoringViolation[]>([]);
   const [isProctorArmed, setIsProctorArmed] = useState(false);
 
   // Submission result
-  const [completionResult, setCompletionResult] = useState<{
-    score: number;
-    maxScore: number;
-    isAptitudeQualified: boolean;
-    nextRound?: string | null;
-    message?: string;
-  } | null>(null);
+  const [completionMessage, setCompletionMessage] = useState("");
 
   const hasSubmittedRef = useRef(false);
   const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -177,12 +162,7 @@ export default function Assessment() {
 
         if (data.assessmentStatus === "Completed") {
           hasSubmittedRef.current = true;
-          setCompletionResult({
-            score: data.aptitudeScore ?? data.score ?? 0,
-            maxScore: 100,
-            isAptitudeQualified: data.result !== "Rejected",
-            nextRound: null,
-          });
+          setCompletionMessage("Your assessment has been submitted successfully. Please check your registered email for recruitment updates.");
           return;
         }
 
@@ -262,17 +242,34 @@ export default function Assessment() {
     return () => window.clearTimeout(timeout);
   }, [hasStartedExam]);
 
-  // ── Tab / fullscreen violations ──────────────────────────────────────────────
+  const {
+    violationCount: aptViolationCount,
+    warningMessage: proctorWarning,
+    violations: proctoringViolations,
+    recordViolation,
+  } = useRoundProctoring({
+    round: "Aptitude",
+    isActive: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
+    isDemoMode,
+    onTerminate: async (reason) => {
+      await submitNow(reason);
+    },
+  });
+
+  useTabFocusMonitor({
+    isActive: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
+    onViolation: (reason, details) => {
+      void recordViolation(details?.eventType ?? "tab-switch", reason, details?.metadata);
+    },
+  });
+
+  // ── Fullscreen & shortcut violations ────────────────────────────────────────
   useEffect(() => {
     if (!hasStartedExam || !isProctorArmed) return;
 
-    const handleVisibility = () => {
-      if (document.hidden) addViolation("tab-switch", "Tab switch detected during assessment.");
-    };
-
     const handleFullscreenChange = () => {
       if (!document.fullscreenElement) {
-        addViolation("fullscreen", "Fullscreen mode exited during assessment.");
+        void recordViolation("fullscreen", "Fullscreen mode exited during Aptitude assessment.");
       }
     };
 
@@ -282,30 +279,22 @@ export default function Assessment() {
     };
 
     const handleKeydown = (e: KeyboardEvent) => {
-      // Block copy-paste
-      if ((e.ctrlKey || e.metaKey) && ["c", "v", "x"].includes(e.key)) {
+      if ((e.ctrlKey || e.metaKey) && ["c", "v", "x"].includes(e.key.toLowerCase())) {
         e.preventDefault();
-        addViolation("copy-paste", "Copy-paste blocked during assessment.");
+        void recordViolation("copy-paste", "Copy-paste blocked during Aptitude assessment.");
       }
     };
 
-    document.addEventListener("visibilitychange", handleVisibility);
     document.addEventListener("fullscreenchange", handleFullscreenChange);
     document.addEventListener("keydown", handleKeydown);
     window.addEventListener("beforeunload", handleBeforeUnload);
 
     return () => {
-      document.removeEventListener("visibilitychange", handleVisibility);
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
       document.removeEventListener("keydown", handleKeydown);
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
-  }, [hasStartedExam, isProctorArmed]);
-
-  function addViolation(type: string, msg: string) {
-    setProctoringViolations(prev => [...prev, { id: Date.now(), type, message: msg, timestamp: new Date().toISOString() }]);
-    logProctoringEvent({ eventType: type, severity: "medium", message: msg, metadata: {}, occurredAt: new Date().toISOString() }).catch(() => undefined);
-  }
+  }, [hasStartedExam, isProctorArmed, recordViolation]);
 
   // ── Auto-save answers ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -334,16 +323,7 @@ export default function Assessment() {
 
       // Submit — backend calculates score server-side
       const response = await submitAssessment(0, answers);
-      const isQualified = Boolean(response.data.isAptitudeQualified || response.data.result === "Qualified");
-      const nextRound = response.data.nextRound;
-
-      setCompletionResult({
-        score: response.data.score ?? 0,
-        maxScore: response.data.maxScore ?? 100,
-        isAptitudeQualified: isQualified,
-        nextRound,
-        message: reason ? `Assessment auto-submitted: ${reason}` : response.data.message,
-      });
+      setCompletionMessage(response.data.message || "Your assessment has been submitted successfully. Please check your registered email for recruitment updates.");
     } catch {
       hasSubmittedRef.current = false;
       setIsSubmitting(false);
@@ -403,7 +383,7 @@ export default function Assessment() {
   // ── Render states ────────────────────────────────────────────────────────────
 
   // Submission success screen
-  if (completionResult) {
+  if (completionMessage) {
     return (
       <main className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 flex items-center justify-center px-4">
         <div className="w-full max-w-xl">
@@ -422,32 +402,13 @@ export default function Assessment() {
               Your responses have been submitted successfully. You may now close this window.
             </p>
 
-            {completionResult.message && (
+            {completionMessage && (
               <div className="mt-5 rounded-xl border border-slate-600/40 bg-slate-700/50 px-5 py-4 text-left">
-                <p className="text-sm text-slate-300">{completionResult.message}</p>
+                <p className="text-sm text-slate-300">{completionMessage}</p>
               </div>
             )}
 
-            <div className="mt-6 flex flex-col gap-3">
-              {completionResult.isAptitudeQualified && completionResult.nextRound === "Coding" ? (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/coding/${driveId}`, { state: { fromAptitude: true } })}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 text-sm font-extrabold text-white transition hover:bg-emerald-400"
-                >
-                  Proceed to Coding Round
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => navigate("/")}
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-6 text-sm font-bold text-slate-200 transition hover:bg-slate-700"
-              >
-                <Home className="h-4 w-4" />
-                Go to Dashboard
-              </button>
-            </div>
+            <p className="mt-6 text-sm text-slate-400">You may now close this window.</p>
           </div>
         </div>
       </main>
@@ -671,15 +632,26 @@ export default function Assessment() {
           </div>
 
           {/* Proctoring violations summary */}
-          {proctoringViolations.length > 0 && (
+          {(proctoringViolations.length > 0 || aptViolationCount > 0) && (
             <div className="mt-5 rounded-xl border border-rose-400/20 bg-rose-400/5 p-3">
-              <p className="text-xs font-bold text-rose-400">Violations: {proctoringViolations.length}</p>
+              <p className="text-xs font-bold text-rose-400">Violations: {aptViolationCount} / 2</p>
+              {proctorWarning && <p className="mt-1 text-[11px] text-amber-300">{proctorWarning}</p>}
             </div>
           )}
         </aside>
 
         {/* ── Question Panel ───────────────────────────────────────────────── */}
         <section className="flex-1 overflow-y-auto p-6 lg:p-8">
+          {proctorWarning && (
+            <div className={`mb-4 rounded-xl border px-4 py-3 text-sm font-bold ${
+              aptViolationCount >= 2
+                ? "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                : "border-amber-400/40 bg-amber-400/15 text-amber-200"
+            }`}>
+              <AlertTriangle className="inline h-4 w-4 mr-1.5" />
+              {proctorWarning}
+            </div>
+          )}
           {message && (
             <div className="mb-4 rounded-xl border border-rose-400/30 bg-rose-400/10 px-4 py-3 text-sm font-bold text-rose-300">
               <AlertTriangle className="inline h-4 w-4 mr-1.5" />

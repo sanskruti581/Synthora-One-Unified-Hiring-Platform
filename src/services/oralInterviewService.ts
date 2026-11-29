@@ -27,6 +27,8 @@ export interface OralInterviewSession {
   answeredCount: number;
   overallScore?: number | null;
   overallFeedback?: string;
+  strengths?: string[];
+  areasForImprovement?: string[];
   technicalAccuracyAvg?: number | null;
   conceptualKnowledgeAvg?: number | null;
   communicationSkillAvg?: number | null;
@@ -34,26 +36,16 @@ export interface OralInterviewSession {
   relevanceAvg?: number | null;
   questions?: OralQuestionTurn[];
   isFinished?: boolean;
+  nextRound?: string | null;
 }
 
 export interface OralAnswerResponse {
   isFinished: boolean;
-  evaluation: {
-    score: number;
-    technicalAccuracy: number;
-    conceptualKnowledge: number;
-    communicationSkill: number;
-    completeness: number;
-    relevance: number;
-    feedback: string;
-    isSatisfactory: boolean;
-  };
   currentQuestionIndex?: number;
   nextQuestion?: OralQuestionTurn;
   answeredCount?: number;
-  overallScore?: number;
-  overallFeedback?: string;
-  result?: "Qualified" | "Rejected" | "Pending";
+  message?: string;
+  interview?: OralInterviewSession;
 }
 
 export async function startOralInterview() {
@@ -68,8 +60,8 @@ export async function getOralSession(sessionId: string) {
   return api.get<OralInterviewSession>(`/students/oral/${sessionId}`);
 }
 
-export async function finishOralInterview(sessionId: string) {
-  return api.post<OralInterviewSession>(`/students/oral/${sessionId}/finish`);
+export async function finishOralInterview(sessionId: string, terminationReason?: string) {
+  return api.post<OralInterviewSession>(`/students/oral/${sessionId}/finish`, terminationReason ? { terminationReason } : {});
 }
 
 export async function getRecruiterOralDetails(driveId: string, studentId: string) {

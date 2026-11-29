@@ -1,22 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronDown, Menu, X } from "lucide-react";
+import { Menu, X } from "lucide-react";
 import { motion } from "framer-motion";
 import logo from "../../images/logo.png";
 
-const useCaseItems = [
-  { label: "Campus Hiring", href: "#solutions" },
-  { label: "Bulk Recruitment Drives", href: "#features" },
-  { label: "Technical Screening", href: "#features" },
-  { label: "HR Interview Automation", href: "#features" },
-  { label: "Final Shortlisting", href: "#how-it-works" },
-];
-
 const navItems = [
+  { label: "Product", href: "#features" },
   { label: "How It Works", href: "#how-it-works" },
-  { label: "AI Agents", href: "#features" },
   { label: "Solutions", href: "#solutions" },
-  { label: "Use Cases", href: "#features", dropdownItems: useCaseItems },
 ];
 
 export default function Navbar() {
@@ -44,31 +35,13 @@ export default function Navbar() {
 
         <div className="hidden items-center justify-center gap-7 lg:flex">
           {navItems.map((item) => (
-            <div key={item.label} className="group relative">
-              <a
-                href={item.href}
-                className="inline-flex items-center gap-1 text-sm font-medium text-synthora-muted transition hover:text-synthora-blue"
-              >
-                {item.label}
-                {item.dropdownItems ? <ChevronDown size={15} strokeWidth={2.2} /> : null}
-              </a>
-
-              {item.dropdownItems ? (
-                <div className="invisible absolute left-1/2 top-full z-50 w-64 -translate-x-1/2 pt-4 opacity-0 transition group-hover:visible group-hover:opacity-100">
-                  <div className="rounded-2xl border border-synthora-border bg-white p-2 shadow-[0_22px_55px_rgba(15,23,42,.12)]">
-                    {item.dropdownItems.map((dropdownItem) => (
-                      <a
-                        key={dropdownItem.label}
-                        href={dropdownItem.href}
-                        className="block rounded-xl px-4 py-3 text-sm font-medium text-synthora-muted transition hover:bg-blue-50 hover:text-synthora-blue"
-                      >
-                        {dropdownItem.label}
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-            </div>
+            <a
+              key={item.label}
+              href={item.href}
+              className="text-sm font-medium text-synthora-muted transition hover:text-synthora-blue"
+            >
+              {item.label}
+            </a>
           ))}
         </div>
 
@@ -77,7 +50,7 @@ export default function Navbar() {
             to="/login"
             className="text-sm font-medium text-synthora-muted transition hover:text-synthora-text"
           >
-            Login
+            Sign In
           </Link>
           <Link
             to="/company/register"
@@ -107,30 +80,14 @@ export default function Navbar() {
         >
           <div className="grid gap-1">
             {navItems.map((item) => (
-              <div key={item.label}>
-                <a
-                  href={item.href}
-                  className="flex items-center justify-between rounded-xl px-4 py-3 text-sm font-medium text-synthora-muted transition hover:bg-blue-50 hover:text-synthora-blue"
-                  onClick={() => setIsOpen(false)}
-                >
-                  <span>{item.label}</span>
-                  {item.dropdownItems ? <ChevronDown size={16} strokeWidth={2.2} /> : null}
-                </a>
-                {item.dropdownItems ? (
-                  <div className="ml-3 grid gap-1 border-l border-synthora-border pl-3">
-                    {item.dropdownItems.map((dropdownItem) => (
-                      <a
-                        key={dropdownItem.label}
-                        href={dropdownItem.href}
-                        className="rounded-xl px-4 py-2.5 text-sm font-medium text-synthora-muted transition hover:bg-blue-50 hover:text-synthora-blue"
-                        onClick={() => setIsOpen(false)}
-                      >
-                        {dropdownItem.label}
-                      </a>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
+              <a
+                key={item.label}
+                href={item.href}
+                className="flex items-center rounded-xl px-4 py-3 text-sm font-medium text-synthora-muted transition hover:bg-blue-50 hover:text-synthora-blue"
+                onClick={() => setIsOpen(false)}
+              >
+                {item.label}
+              </a>
             ))}
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3">
@@ -139,7 +96,7 @@ export default function Navbar() {
               className="rounded-full px-4 py-3 text-center text-sm font-medium text-synthora-muted transition hover:bg-synthora-surface hover:text-synthora-text"
               onClick={() => setIsOpen(false)}
             >
-              Login
+              Sign In
             </Link>
             <Link
               to="/company/register"

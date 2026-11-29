@@ -21,7 +21,10 @@ function persistEvents(events: Array<Record<string, unknown>>) {
   window.localStorage.setItem("synthora-proctoring-events", JSON.stringify(events));
 }
 
+export type AssessmentRoundName = "Aptitude" | "Coding" | "Technical Oral" | "HR";
+
 export interface ProctoringEventPayload {
+  round?: AssessmentRoundName;
   eventType: string;
   severity?: "low" | "medium" | "high";
   message: string;
@@ -29,9 +32,53 @@ export interface ProctoringEventPayload {
   occurredAt?: string;
 }
 
-export async function logProctoringEvent(payload: ProctoringEventPayload) {
+export interface ProctoringEventResponse {
+  message: string;
+  deduplicated?: boolean;
+  round?: string;
+  roundViolationCount?: number;
+  maxAllowedViolations?: number;
+  actionTaken?: "warning" | "final-warning" | "terminated" | "logged";
+  shouldTerminate?: boolean;
+  event?: Record<string, unknown>;
+}
+
+export interface RoundProctoringStatusResponse {
+  round: string;
+  roundViolationCount: number;
+  maxAllowedViolations: number;
+  terminationThreshold: number;
+  isDisqualified: boolean;
+  recentEvents: Array<{
+    _id: string;
+    eventType: string;
+    message: string;
+    occurredAt: string;
+    roundViolationCount: number;
+    actionTaken: string;
+  }>;
+}
+
+export async function getRoundProctoringStatus(round: AssessmentRoundName) {
   try {
-    return await api.post("/proctoring/events", payload);
+    return await api.get<RoundProctoringStatusResponse>(`/proctoring/status/${encodeURIComponent(round)}`);
+  } catch {
+    return {
+      data: {
+        round,
+        roundViolationCount: 0,
+        maxAllowedViolations: 2,
+        terminationThreshold: 3,
+        isDisqualified: false,
+        recentEvents: [],
+      },
+    };
+  }
+}
+
+export async function logProctoringEvent(payload: ProctoringEventPayload): Promise<{ data: ProctoringEventResponse }> {
+  try {
+    return await api.post<ProctoringEventResponse>("/proctoring/events", payload);
   } catch {
     const events = getStoredEvents();
     events.push({

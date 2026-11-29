@@ -142,6 +142,23 @@ export default function OralInterviewModal({
               </div>
             ) : null}
 
+            {(interview.strengths?.length || interview.areasForImprovement?.length) ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="rounded-2xl border border-emerald-200 dark:border-emerald-500/20 bg-emerald-50/70 dark:bg-emerald-500/5 p-4">
+                  <p className="text-xs font-extrabold uppercase text-emerald-700 dark:text-emerald-400 mb-2">Strengths</p>
+                  <ul className="list-disc pl-4 space-y-1 text-xs text-slate-700 dark:text-slate-200">
+                    {(interview.strengths || []).map((s, i) => <li key={i}>{s}</li>)}
+                  </ul>
+                </div>
+                <div className="rounded-2xl border border-amber-200 dark:border-amber-500/20 bg-amber-50/70 dark:bg-amber-500/5 p-4">
+                  <p className="text-xs font-extrabold uppercase text-amber-700 dark:text-amber-400 mb-2">Areas for Improvement</p>
+                  <ul className="list-disc pl-4 space-y-1 text-xs text-slate-700 dark:text-slate-200">
+                    {(interview.areasForImprovement || []).map((a, i) => <li key={i}>{a}</li>)}
+                  </ul>
+                </div>
+              </div>
+            ) : null}
+
             {/* Question by Question Breakdown */}
             <div className="flex flex-col gap-4">
               <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import multer from "multer";
 import Invitation from "../models/Invitation.js";
 import Student from "../models/Student.js";
 import HiringDrive from "../models/HiringDrive.js";
@@ -8,12 +9,38 @@ import { requireStudent } from "../middleware/auth.js";
 import jwt from "jsonwebtoken";
 import { getExamStartDate, getExamEndDate } from "../utils/tokens.js";
 import TechnicalOralInterview from "../models/TechnicalOralInterview.js";
-import { generateOralQuestion, evaluateSpokenAnswer, generateFinalOralSummary } from "../services/aiService.js";
-import { getTechnicalAssessmentState } from "../utils/technicalAssessment.js";
-import { sendAptitudeClearedEmail } from "../utils/mailer.js";
+import HRInterview from "../models/HRInterview.js";
+import {
+  generateOralQuestion,
+  evaluateSpokenAnswer,
+  generateFinalOralSummary,
+  generateHRQuestions,
+  evaluateHRAnswer,
+  generateFinalHRSummary,
+} from "../services/aiService.js";
+import {
+  getTechnicalAssessmentState,
+  getHRAssessmentState,
+  promoteStudentToCodingAssessment,
+  promoteStudentToTechnicalAssessment,
+  promoteStudentToHRAssessment,
+} from "../utils/technicalAssessment.js";
+import { sendAptitudeClearedEmail, sendCandidateStatusEmail } from "../utils/mailer.js";
 import { getNextRound, normalizeRoundName, calculateOverallScore, determineFinalResult, canAccessRound, getDriveRounds } from "../utils/roundUtils.js";
+import { extractDocumentText, fetchGithubRepositories } from "../utils/documentParser.js";
 
 const router = Router();
+const resumeUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.originalname.match(/\.(pdf|docx|doc|txt)$/i)) {
+      cb(null, true);
+    } else {
+      cb(new Error("Unsupported resume file type. Upload PDF, DOCX, or TXT."));
+    }
+  },
+});
 
 // Demo aptitude questions used as fallback when no drive-specific questions are configured
 const DEMO_APTITUDE_QUESTIONS = [
@@ -80,6 +107,10 @@ async function getInvitationPayload(token) {
   const drive = await HiringDrive.findById(invitation.drive);
   const company = await Company.findById(invitation.company);
 
+  if (!student || !drive || !company) {
+    return null;
+  }
+
   return { invitation, student, drive, company };
 }
 
@@ -95,8 +126,37 @@ function getDriveContext(drive) {
   return [
     `Drive: ${drive.driveName}`,
     `Role: ${drive.jobRole}`,
-    drive.jobDescriptionFile?.originalName ? `Uploaded job description: ${drive.jobDescriptionFile.originalName}` : "",
+    Array.isArray(drive.requiredSkills) && drive.requiredSkills.length > 0
+      ? `Required Skills: ${drive.requiredSkills.join(", ")}`
+      : "",
+    drive.jobDescriptionText
+      ? `Job Description:\n${String(drive.jobDescriptionText).slice(0, 2500)}`
+      : (drive.jobDescriptionFile?.originalName ? `Uploaded job description: ${drive.jobDescriptionFile.originalName}` : ""),
   ].filter(Boolean).join("\n");
+}
+
+function buildCandidateProfileForAI(student, drive) {
+  const aptRound = (student.roundResults || []).find((r) => normalizeRoundName(r.roundName) === "Aptitude");
+  const codingRound = (student.roundResults || []).find((r) => normalizeRoundName(r.roundName) === "Coding");
+  const aptScore = student.aptitudeScore ?? student.score;
+  const codingLanguages = Array.isArray(student.codingAnswers)
+    ? Array.from(new Set(student.codingAnswers.map((a) => a.language).filter(Boolean)))
+    : [];
+
+  return {
+    name: student.name,
+    skills: student.skills || [],
+    resumeText: student.resumeText || "",
+    githubProjects: student.githubProjects || [],
+    projectsSummary: student.projectsSummary || "",
+    experienceSummary: student.experienceSummary || "",
+    previousPerformance: {
+      aptitudePercentage: typeof aptScore === "number" ? getAptitudePercentage(aptScore, aptRound?.maxScore || 100) : null,
+      codingScore: typeof student.codingScore === "number" ? student.codingScore : null,
+      codingMaxScore: codingRound?.maxScore ?? drive?.codingConfig?.maxMarks ?? null,
+      codingLanguages,
+    },
+  };
 }
 
 function countAnsweredQuestions(interview) {
@@ -134,7 +194,7 @@ async function syncExpiredTechnicalWindow(student, invitation) {
   return state;
 }
 
-async function sendAptitudeClearedEmailOnce({ student, invitation, drive, company, score }) {
+async function sendAptitudeClearedEmailOnce({ student, invitation, drive, company }) {
   if (student.aptitudeClearedEmailSent || invitation?.aptitudeClearedEmailSent) {
     return;
   }
@@ -146,7 +206,6 @@ async function sendAptitudeClearedEmailOnce({ student, invitation, drive, compan
       companyName: company?.companyName || "the hiring team",
       driveName: drive.driveName,
       jobRole: drive.jobRole,
-      score,
     });
 
     student.aptitudeClearedEmailStatus = mailResult.status;
@@ -177,6 +236,61 @@ async function sendAptitudeClearedEmailOnce({ student, invitation, drive, compan
   }
 }
 
+async function sendNotSelectedEmailOnce({ student, invitation, drive, company, roundName, statusMessage }) {
+  if (student.notSelectedEmailSent || invitation?.notSelectedEmailSent) return;
+
+  student.finalSelectionStatus = "Not Selected";
+  student.notSelectedEmailStatus = "pending";
+  if (invitation) {
+    invitation.finalSelectionStatus = "Not Selected";
+    invitation.notSelectedEmailStatus = "pending";
+  }
+  await student.save();
+  if (invitation) await invitation.save();
+
+  try {
+    const mailResult = await sendCandidateStatusEmail({
+      to: student.email,
+      studentName: student.name,
+      companyName: company?.companyName || "the hiring team",
+      driveName: drive.driveName,
+      jobRole: drive.jobRole,
+      roundName,
+      statusMessage,
+    });
+    student.notSelectedEmailStatus = mailResult.status;
+    student.notSelectedEmailSent = mailResult.status === "sent";
+    student.notSelectedEmailError = undefined;
+    if (invitation) {
+      invitation.notSelectedEmailStatus = mailResult.status;
+      invitation.notSelectedEmailSent = mailResult.status === "sent";
+      invitation.notSelectedEmailError = undefined;
+    }
+  } catch (error) {
+    console.error(`[candidate status] Failed to send ${roundName} update to ${student.email}:`, error?.message || error);
+    student.notSelectedEmailStatus = "failed";
+    student.notSelectedEmailSent = false;
+    student.notSelectedEmailError = error?.message || "Failed to send email";
+    if (invitation) {
+      invitation.notSelectedEmailStatus = "failed";
+      invitation.notSelectedEmailSent = false;
+      invitation.notSelectedEmailError = error?.message || "Failed to send email";
+    }
+  }
+  await student.save();
+  if (invitation) await invitation.save();
+}
+
+function toCandidateQuestion(question) {
+  if (!question) return null;
+  return {
+    questionNumber: question.questionNumber,
+    category: question.category,
+    competencyArea: question.competencyArea,
+    question: question.question,
+  };
+}
+
 function toOralSessionResponse(interview, extra = {}) {
   return {
     sessionId: interview._id,
@@ -184,25 +298,18 @@ function toOralSessionResponse(interview, extra = {}) {
     status: interview.status,
     currentQuestionIndex: interview.currentQuestionIndex,
     maxQuestions: interview.maxQuestions,
-    currentQuestion: interview.questions[interview.currentQuestionIndex] || null,
+    currentQuestion: toCandidateQuestion(interview.questions[interview.currentQuestionIndex]),
     answeredCount: countAnsweredQuestions(interview),
-    overallScore: interview.overallScore,
-    overallFeedback: interview.overallFeedback,
-    technicalAccuracyAvg: interview.technicalAccuracyAvg,
-    conceptualKnowledgeAvg: interview.conceptualKnowledgeAvg,
-    communicationSkillAvg: interview.communicationSkillAvg,
-    completenessAvg: interview.completenessAvg,
-    relevanceAvg: interview.relevanceAvg,
-    questions: interview.questions,
-    isFinished: interview.status === "Completed",
+    questions: interview.questions.map(toCandidateQuestion),
+    isFinished: interview.status === "Completed" || interview.status === "Terminated",
     ...extra,
   };
 }
 
-async function completeOralInterview({ interview, studentId }) {
+async function completeOralInterview({ interview, studentId, terminationReason = "" }) {
   const evaluatedTurns = interview.questions.filter((question) => question.score !== null && question.score !== undefined);
 
-  if (evaluatedTurns.length < interview.maxQuestions) {
+  if (!terminationReason && evaluatedTurns.length < interview.maxQuestions) {
     const error = new Error("Interview cannot be finished until all oral questions are evaluated.");
     error.statusCode = 400;
     throw error;
@@ -223,10 +330,15 @@ async function completeOralInterview({ interview, studentId }) {
     turns: interview.questions,
   });
 
-  interview.status = "Completed";
+  interview.status = terminationReason ? "Terminated" : "Completed";
   interview.completedAt = new Date();
   interview.overallScore = Math.min(Math.max(Number(summary.overallScore) || 0, 0), 100);
-  interview.overallFeedback = summary.overallFeedback;
+  interview.overallFeedback = terminationReason
+    ? `${terminationReason} ${summary.overallFeedback}`
+    : summary.overallFeedback;
+  interview.strengths = summary.strengths || [];
+  interview.areasForImprovement = summary.areasForImprovement || [];
+  interview.terminationReason = terminationReason || "";
   interview.technicalAccuracyAvg = summary.technicalAccuracyAvg;
   interview.conceptualKnowledgeAvg = summary.conceptualKnowledgeAvg;
   interview.communicationSkillAvg = summary.communicationSkillAvg;
@@ -235,20 +347,15 @@ async function completeOralInterview({ interview, studentId }) {
   await interview.save();
 
   const oralCutoff = drive.technicalOralCutoff ?? 60;
-  const isOralPassed = interview.overallScore >= oralCutoff;
-  const finalResult = isOralPassed ? "Qualified" : "Rejected";
+  const isOralPassed = !terminationReason && interview.overallScore >= oralCutoff;
   const completedAt = new Date();
 
   student.technicalOralScore = interview.overallScore;
   student.technicalOralStatus = "Completed";
   student.technicalAssessmentStatus = "Completed";
   student.technicalOralInterview = interview._id;
-  student.currentRound = isOralPassed ? (getNextRound(drive, "Technical Oral") || "Technical Oral") : "Technical Oral";
-  student.assessmentStatus = "Completed";
-  student.completedAt = completedAt;
 
-  // Record roundResults
-  student.roundResults = (student.roundResults || []).filter(r => normalizeRoundName(r.roundName) !== "Technical Oral");
+  student.roundResults = (student.roundResults || []).filter((r) => normalizeRoundName(r.roundName) !== "Technical Oral");
   student.roundResults.push({
     roundName: "Technical Oral",
     status: "Completed",
@@ -257,25 +364,50 @@ async function completeOralInterview({ interview, studentId }) {
     completedAt,
   });
 
-  student.overallScore = calculateOverallScore(drive, student);
-  student.result = determineFinalResult(drive, student);
-  await student.save();
+  if (terminationReason && !student.disqualifiedRounds.map(normalizeRoundName).includes("Technical Oral")) {
+    student.disqualifiedRounds.push("Technical Oral");
+    student.disqualificationReason = terminationReason;
+  }
 
-  await Invitation.findOneAndUpdate(
-    { student: student._id, drive: interview.driveId },
-    {
-      technicalOralScore: interview.overallScore,
-      technicalOralStatus: "Completed",
-      technicalAssessmentStatus: "Completed",
-      currentRound: student.currentRound,
-      assessmentStatus: "Completed",
-      completedAt,
-      overallScore: student.overallScore,
-      result: student.result,
+  const nextRound = isOralPassed ? getNextRound(drive, "Technical Oral") : null;
+  student.currentRound = "Technical Oral";
+
+  const invitation = await Invitation.findOne({ student: student._id, drive: interview.driveId });
+
+  if (!isOralPassed || !nextRound) {
+    student.assessmentStatus = "Completed";
+    student.completedAt = completedAt;
+    student.overallScore = calculateOverallScore(drive, student);
+    student.result = "Pending";
+    student.finalSelectionStatus = "Pending";
+    await student.save();
+
+    if (invitation) {
+      invitation.technicalOralScore = interview.overallScore;
+      invitation.technicalOralStatus = "Completed";
+      invitation.technicalAssessmentStatus = "Completed";
+      invitation.currentRound = student.currentRound;
+      invitation.assessmentStatus = "Completed";
+      invitation.completedAt = completedAt;
+      invitation.overallScore = student.overallScore;
+      invitation.result = student.result;
+      invitation.finalSelectionStatus = student.finalSelectionStatus;
+      await invitation.save();
     }
-  );
+  } else {
+    student.result = "Pending";
+    await student.save();
 
-  return { summary, result: student.result };
+    if (invitation) {
+      invitation.technicalOralScore = interview.overallScore;
+      invitation.technicalOralStatus = "Completed";
+      invitation.technicalAssessmentStatus = "Completed";
+      invitation.currentRound = "Technical Oral";
+      await invitation.save();
+    }
+  }
+
+  return { nextRound };
 }
 
 router.get("/invite/:token", async (req, res) => {
@@ -287,9 +419,56 @@ router.get("/invite/:token", async (req, res) => {
 
   const { invitation, student, drive, company } = payload;
   const now = new Date();
+  const isHRRound = normalizeRoundName(invitation.currentRound) === "HR" || normalizeRoundName(student.currentRound) === "HR";
+  if (now > new Date(invitation.expiresAt)) {
+    return res.status(410).json({ message: "This invitation link has expired." });
+  }
+
+  if (isHRRound) {
+    if (!invitation.hrEmailSent || !student.hrEmailSent) {
+      return res.status(403).json({ message: "A valid HR interview invitation has not been issued." });
+    }
+    const hrStartsAt = invitation.hrAccessStartsAt || student.hrAccessStartsAt || now;
+    const hrExpiresAt = invitation.hrAccessExpiresAt || student.hrAccessExpiresAt || invitation.expiresAt;
+    const isHRCompleted = invitation.hrStatus === "Completed" || student.hrStatus === "Completed";
+    const isHRExpired = invitation.hrStatus === "Expired" || (hrExpiresAt && now > new Date(hrExpiresAt));
+    const canAccessHR = !isHRCompleted && !isHRExpired && now >= new Date(hrStartsAt);
+
+    return res.json({
+      token: invitation.token,
+      invitationStatus: isHRExpired ? "Expired" : "Activated",
+      alreadyActivated: true,
+      email: student.email,
+      studentName: student.name,
+      driveName: drive.driveName,
+      jobRole: drive.jobRole,
+      companyName: company.companyName,
+      examDate: drive.examDate,
+      examTime: drive.examTime,
+      durationMinutes: drive.hrDurationMinutes || 25,
+      status: isHRCompleted ? "Completed" : isHRExpired ? "Closed" : canAccessHR ? "Ready to Begin" : "Window Not Open",
+      roundName: "HR Interview (8 AI Questions)",
+      driveId: drive._id,
+      examStartAt: hrStartsAt,
+      examEndAt: hrExpiresAt,
+      loginWindowOpenAt: hrStartsAt,
+      canLogin: canAccessHR,
+      canStartAssessment: canAccessHR,
+      loginCountdownSeconds: 0,
+      examCountdownSeconds: 0,
+      activationOpenAt: hrStartsAt,
+      expiresAt: hrExpiresAt,
+      currentRound: "HR",
+      redirectUrl: `/assessment/${drive._id}/hr`,
+    });
+  }
+
   const isTechnicalRound = invitation.currentRound === "Technical Oral" || student.currentRound === "Technical Oral";
 
   if (isTechnicalRound) {
+    if (!invitation.technicalAssessmentEmailSent || !student.technicalAssessmentEmailSent) {
+      return res.status(403).json({ message: "A valid Technical Oral invitation has not been issued." });
+    }
     const techStartsAt = invitation.technicalAssessmentAccessStartsAt || student.technicalAssessmentAccessStartsAt || now;
     const techExpiresAt = invitation.technicalAssessmentAccessExpiresAt || student.technicalAssessmentAccessExpiresAt || invitation.expiresAt;
     const isTechCompleted = invitation.technicalOralStatus === "Completed" || student.technicalOralStatus === "Completed";
@@ -328,6 +507,9 @@ router.get("/invite/:token", async (req, res) => {
   const isCodingRound = invitation.currentRound === "Coding" || student.currentRound === "Coding";
 
   if (isCodingRound) {
+    if (!invitation.codingEmailSent || !student.codingEmailSent) {
+      return res.status(403).json({ message: "A valid Coding invitation has not been issued." });
+    }
     const codingStartsAt = invitation.codingAccessStartsAt || student.codingAccessStartsAt || now;
     const codingExpiresAt = invitation.codingAccessExpiresAt || student.codingAccessExpiresAt || invitation.expiresAt;
     const isCodingCompleted = student.codingStatus === "Completed" || (student.roundResults && student.roundResults.some(r => normalizeRoundName(r.roundName) === "Coding" && r.status === "Completed"));
@@ -361,6 +543,9 @@ router.get("/invite/:token", async (req, res) => {
       currentRound: "Coding",
       redirectUrl: `/coding/${drive._id}`,
     });
+  }
+  if (!invitation.emailSent) {
+    return res.status(403).json({ message: "A valid aptitude invitation has not been issued." });
   }
   const examStartAt = getExamStartDate(drive.examDate, drive.examTime, drive.timeZone);
   const examEndAt = getExamEndDate(drive);
@@ -421,6 +606,69 @@ router.post("/invite/:token/start", async (req, res) => {
 
   const { invitation, student, drive, company } = payload;
   const now = new Date();
+  const activeRound = normalizeRoundName(invitation.currentRound);
+  const roundEmailSent = activeRound === "HR"
+    ? invitation.hrEmailSent && student.hrEmailSent
+    : activeRound === "Technical Oral"
+      ? invitation.technicalAssessmentEmailSent && student.technicalAssessmentEmailSent
+      : activeRound === "Coding"
+        ? invitation.codingEmailSent && student.codingEmailSent
+        : invitation.emailSent;
+  if (!roundEmailSent) {
+    return res.status(403).json({ message: "A valid email invitation is required before starting this round." });
+  }
+  if (now > new Date(invitation.expiresAt)) {
+    return res.status(410).json({ message: "This invitation link has expired." });
+  }
+  const isHRRound = normalizeRoundName(invitation.currentRound) === "HR" || normalizeRoundName(student.currentRound) === "HR";
+
+  if (isHRRound) {
+    const hrStartsAt = invitation.hrAccessStartsAt || student.hrAccessStartsAt || now;
+    const hrExpiresAt = invitation.hrAccessExpiresAt || student.hrAccessExpiresAt || invitation.expiresAt;
+    const isHRCompleted = invitation.hrStatus === "Completed" || student.hrStatus === "Completed";
+    const isHRExpired = invitation.hrStatus === "Expired" || (hrExpiresAt && now > new Date(hrExpiresAt));
+
+    if (isHRCompleted) {
+      return res.status(400).json({ message: "HR Interview Round is already completed" });
+    }
+
+    if (isHRExpired) {
+      invitation.hrStatus = "Expired";
+      student.hrStatus = "Expired";
+      await Promise.all([invitation.save(), student.save()]);
+      return res.status(403).json({ message: "The HR Interview access window has expired" });
+    }
+
+    if (now < new Date(hrStartsAt)) {
+      return res.status(403).json({ message: "The HR Interview access window is not open yet" });
+    }
+
+    student.isActive = true;
+    student.lastLogin = now;
+    student.currentRound = "HR";
+    await student.save();
+
+    invitation.invitationStatus = "Activated";
+    invitation.currentRound = "HR";
+    invitation.lastLogin = now;
+    await invitation.save();
+
+    const authToken = jwt.sign({ id: student._id, userType: "student" }, process.env.JWT_SECRET || "dev-secret", { expiresIn: "1d" });
+
+    return res.json({
+      message: "HR Interview Round started",
+      token: authToken,
+      driveId: drive._id,
+      studentName: student.name,
+      companyName: company.companyName,
+      driveName: drive.driveName,
+      currentRound: "HR",
+      redirectUrl: `/assessment/${drive._id}/hr`,
+      examStartAt: hrStartsAt,
+      loginWindowOpenAt: hrStartsAt,
+    });
+  }
+
   const isTechnicalRound = invitation.currentRound === "Technical Oral" || student.currentRound === "Technical Oral";
 
   if (isTechnicalRound) {
@@ -565,11 +813,13 @@ router.post("/invite/:token/start", async (req, res) => {
   const authToken = jwt.sign({ id: student._id, userType: "student" }, process.env.JWT_SECRET || "dev-secret", { expiresIn: "1d" });
 
   const redirectUrl =
-    student.currentRound === "Technical Oral"
-      ? `/assessment/${drive._id}/oral`
-      : student.currentRound === "Coding"
-        ? `/coding/${drive._id}`
-        : `/assessment/${drive._id}`;
+    normalizeRoundName(student.currentRound) === "HR"
+      ? `/assessment/${drive._id}/hr`
+      : student.currentRound === "Technical Oral"
+        ? `/assessment/${drive._id}/oral`
+        : student.currentRound === "Coding"
+          ? `/coding/${drive._id}`
+          : `/assessment/${drive._id}`;
 
   res.json({
     message: "Logged in successfully",
@@ -594,6 +844,9 @@ router.post("/activate/:token", async (req, res) => {
   }
 
   const { invitation, student, drive, company } = payload;
+  if (!invitation.emailSent) {
+    return res.status(403).json({ message: "A valid email invitation is required before activation." });
+  }
 
   if (student.isActive || invitation.usedAt) {
     return res.json({
@@ -650,6 +903,7 @@ router.get("/me/dashboard", requireStudent, async (req, res) => {
   }
 
   const technicalAssessmentStatus = await syncExpiredTechnicalWindow(student, invitation);
+  const hrStatus = getHRAssessmentState(student, invitation);
 
   res.json({
     companyName: company.companyName,
@@ -660,26 +914,126 @@ router.get("/me/dashboard", requireStudent, async (req, res) => {
     examTime: drive.examTime,
     examEndTime: drive.examEndTime,
     durationMinutes: drive.durationMinutes,
-    rounds: drive.rounds,
+    codingDurationMinutes: drive.codingConfig?.timeLimitMinutes || drive.codingDurationMinutes || 45,
+    rounds: getDriveRounds(drive),
     assessmentStatus: student.assessmentStatus,
     startedAt: student.startedAt,
     completedAt: student.completedAt,
     examStartAt: getExamStartDate(drive.examDate, drive.examTime, drive.timeZone),
     examEndAt: getExamEndDate(drive),
     currentRound: student.currentRound,
-    score: student.score,
-    aptitudeScore: student.aptitudeScore ?? student.score,
-    codingScore: student.codingScore,
-    overallScore: student.overallScore ?? student.score,
-    technicalOralScore: student.technicalOralScore,
+    codingStatus: student.codingStatus || "Not Selected",
+    codingAccessStartsAt: invitation?.codingAccessStartsAt || student.codingAccessStartsAt,
+    codingAccessExpiresAt: invitation?.codingAccessExpiresAt || student.codingAccessExpiresAt,
     technicalOralStatus: student.technicalOralStatus || "Not Started",
     technicalAssessmentStatus,
     technicalAssessmentInvitedAt: invitation?.technicalAssessmentInvitedAt || student.technicalAssessmentInvitedAt,
     technicalAssessmentAccessStartsAt: invitation?.technicalAssessmentAccessStartsAt || student.technicalAssessmentAccessStartsAt,
     technicalAssessmentAccessExpiresAt: invitation?.technicalAssessmentAccessExpiresAt || student.technicalAssessmentAccessExpiresAt,
-    roundResults: student.roundResults,
-    result: student.result,
+    hrStatus,
+    hrInvitedAt: invitation?.hrInvitedAt || student.hrInvitedAt,
+    hrAccessStartsAt: invitation?.hrAccessStartsAt || student.hrAccessStartsAt,
+    hrAccessExpiresAt: invitation?.hrAccessExpiresAt || student.hrAccessExpiresAt,
+    roundViolations: student.roundViolations instanceof Map ? Object.fromEntries(student.roundViolations) : (student.roundViolations || {}),
+    disqualifiedRounds: student.disqualifiedRounds || [],
+    profileSummary: {
+      skills: student.skills || [],
+      githubUrl: student.githubUrl || "",
+      resumeFileName: student.resumeFileName || "",
+      githubProjectsCount: Array.isArray(student.githubProjects) ? student.githubProjects.length : 0,
+      projectsSummary: student.projectsSummary || "",
+      experienceSummary: student.experienceSummary || "",
+    },
+    roundResults: (student.roundResults || []).map((round) => ({
+      roundName: round.roundName,
+      status: round.status,
+      startedAt: round.startedAt,
+      completedAt: round.completedAt,
+    })),
   });
+});
+
+router.get("/me/profile", requireStudent, async (req, res) => {
+  const student = await Student.findById(req.studentId);
+  if (!student) {
+    return res.status(404).json({ message: "Student not found" });
+  }
+  res.json({
+    name: student.name,
+    email: student.email,
+    skills: student.skills || [],
+    githubUrl: student.githubUrl || "",
+    githubProjects: student.githubProjects || [],
+    resumeFileName: student.resumeFileName || "",
+    hasResume: Boolean(student.resumeText),
+    projectsSummary: student.projectsSummary || "",
+    experienceSummary: student.experienceSummary || "",
+  });
+});
+
+router.put("/me/profile", requireStudent, resumeUpload.single("resume"), async (req, res) => {
+  try {
+    const student = await Student.findById(req.studentId);
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    if (req.body.skills !== undefined) {
+      let skills = [];
+      try {
+        const parsed = JSON.parse(req.body.skills);
+        skills = Array.isArray(parsed) ? parsed : String(req.body.skills).split(",");
+      } catch {
+        skills = String(req.body.skills).split(",");
+      }
+      student.skills = skills.map((s) => String(s || "").trim()).filter(Boolean);
+    }
+
+    if (req.body.projectsSummary !== undefined) {
+      student.projectsSummary = String(req.body.projectsSummary || "").trim();
+    }
+    if (req.body.experienceSummary !== undefined) {
+      student.experienceSummary = String(req.body.experienceSummary || "").trim();
+    }
+
+    if (req.file) {
+      const extracted = await extractDocumentText(req.file.buffer, req.file.originalname, req.file.mimetype);
+      student.resumeText = extracted;
+      student.resumeFileName = req.file.originalname;
+    }
+
+    if (req.body.githubUrl !== undefined) {
+      const nextUrl = String(req.body.githubUrl || "").trim();
+      student.githubUrl = nextUrl;
+      if (nextUrl) {
+        const repos = await fetchGithubRepositories(nextUrl);
+        if (repos.length > 0) {
+          student.githubProjects = repos;
+        }
+      } else {
+        student.githubProjects = [];
+      }
+    }
+
+    await student.save();
+
+    res.json({
+      message: "Candidate profile updated successfully",
+      profile: {
+        name: student.name,
+        email: student.email,
+        skills: student.skills || [],
+        githubUrl: student.githubUrl || "",
+        githubProjects: student.githubProjects || [],
+        resumeFileName: student.resumeFileName || "",
+        hasResume: Boolean(student.resumeText),
+        projectsSummary: student.projectsSummary || "",
+        experienceSummary: student.experienceSummary || "",
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message || "Failed to update profile" });
+  }
 });
 
 router.get("/assessment/:driveId", requireStudent, async (req, res) => {
@@ -733,24 +1087,27 @@ router.get("/assessment/:driveId", requireStudent, async (req, res) => {
     examEndAt,
     canStartAssessment:
       student.assessmentStatus !== "Completed" &&
+      student.currentRound === "Aptitude" &&
+      invitation?.emailSent === true &&
       now >= getExamStartDate(drive.examDate, drive.examTime, drive.timeZone) &&
       now < examEndAt &&
       (student.assessmentStatus === "Started" || examEndAt.getTime() - now.getTime() >= durationMs),
     answers: student.answers instanceof Map ? Object.fromEntries(student.answers) : (student.answers || {}),
-    rounds: drive.rounds,
-    aptitudeCutoff: drive.aptitudeCutoff,
-    technicalOralCutoff: drive.technicalOralCutoff || 60,
-    aptitudeScore: student.aptitudeScore ?? student.score,
-    codingScore: student.codingScore,
-    overallScore: student.overallScore ?? student.score,
-    technicalOralScore: student.technicalOralScore,
+    rounds: getDriveRounds(drive),
     technicalOralStatus: student.technicalOralStatus || "Not Started",
     technicalAssessmentStatus,
     technicalAssessmentInvitedAt: invitation?.technicalAssessmentInvitedAt || student.technicalAssessmentInvitedAt,
     technicalAssessmentAccessStartsAt: invitation?.technicalAssessmentAccessStartsAt || student.technicalAssessmentAccessStartsAt,
     technicalAssessmentAccessExpiresAt: invitation?.technicalAssessmentAccessExpiresAt || student.technicalAssessmentAccessExpiresAt,
     currentRound: student.currentRound,
-    roundResults: student.roundResults,
+    codingStatus: student.codingStatus,
+    hrStatus: getHRAssessmentState(student, invitation),
+    roundResults: (student.roundResults || []).map((round) => ({
+      roundName: round.roundName,
+      status: round.status,
+      startedAt: round.startedAt,
+      completedAt: round.completedAt,
+    })),
   });
 });
 
@@ -762,8 +1119,12 @@ router.get("/assessment/:driveId/questions", requireStudent, async (req, res) =>
       return res.status(404).json({ message: "Assessment not found for this student" });
     }
 
-    // Only allow if assessment is started or pending
-    if (student.assessmentStatus === "Completed") {
+    const invitation = await Invitation.findOne({ student: student._id, drive: student.drive });
+    if (
+      student.assessmentStatus === "Completed" ||
+      student.currentRound !== "Aptitude" ||
+      !invitation?.emailSent
+    ) {
       return res.status(400).json({ message: "Assessment already submitted" });
     }
 
@@ -855,6 +1216,15 @@ router.post("/assessment/:driveId/start", requireStudent, async (req, res) => {
     return res.status(404).json({ message: "Hiring drive not found" });
   }
 
+  const invitation = await Invitation.findOne({ student: student._id, drive: drive._id });
+  if (
+    !invitation?.emailSent ||
+    student.currentRound !== "Aptitude" ||
+    normalizeRoundName(invitation.currentRound) !== "Aptitude"
+  ) {
+    return res.status(403).json({ message: "A valid aptitude invitation is required before starting this assessment." });
+  }
+
   const now = new Date();
   const examStartAt = getExamStartDate(drive.examDate, drive.examTime, drive.timeZone);
   const examEndAt = getExamEndDate(drive);
@@ -927,6 +1297,15 @@ router.post("/assessment/:driveId/answers", requireStudent, async (req, res) => 
     return res.status(404).json({ message: "Assessment not found for this student" });
   }
 
+  const invitation = await Invitation.findOne({ student: student._id, drive: student.drive });
+  if (
+    student.assessmentStatus !== "Started" ||
+    student.currentRound !== "Aptitude" ||
+    !invitation?.emailSent
+  ) {
+    return res.status(403).json({ message: "Aptitude answers can only be saved during an active, invited assessment." });
+  }
+
   const answers = req.body.answers && typeof req.body.answers === "object" ? req.body.answers : {};
   student.answers = answers;
   await student.save();
@@ -959,19 +1338,17 @@ router.post("/assessment/complete", requireStudent, async (req, res) => {
   const existingMaxScore = existingAptitudeRound?.maxScore || 100;
 
   if (student.assessmentStatus === "Completed" && typeof existingScore === "number") {
-    const existingQualified = isAptitudeScoreQualified(existingScore, existingMaxScore, drive.aptitudeCutoff);
-    const nextRound = existingQualified ? getNextRound(drive, "Aptitude") : null;
-    return res.json({
-      message: "Aptitude Assessment Completed",
-      score: existingScore,
-      maxScore: existingMaxScore,
-      percentage: getAptitudePercentage(existingScore, existingMaxScore),
-      result: student.result,
-      isAptitudeQualified: existingQualified,
-      qualifiedForOral: false,
-      nextRound: student.result === "Rejected" ? null : nextRound,
-      completedAt: student.completedAt,
-    });
+    return res.status(409).json({ message: "This assessment has already been submitted." });
+  }
+  if (
+    student.assessmentStatus !== "Started" ||
+    student.currentRound !== "Aptitude" ||
+    !invitation?.emailSent
+  ) {
+    return res.status(403).json({ message: "A valid active aptitude invitation is required to submit this assessment." });
+  }
+  if (student.aptitudeExpiresAt && new Date() > new Date(student.aptitudeExpiresAt)) {
+    return res.status(403).json({ message: "The aptitude assessment time limit has expired." });
   }
 
   const submittedAnswers = req.body.answers && typeof req.body.answers === "object" ? req.body.answers : {};
@@ -1068,21 +1445,22 @@ router.post("/assessment/complete", requireStudent, async (req, res) => {
       await invitation.save();
     }
 
+    await sendNotSelectedEmailOnce({
+      student,
+      invitation,
+      drive,
+      company,
+      roundName: "Aptitude Assessment",
+      statusMessage: "Thank you for completing the Aptitude Assessment. The company will not be progressing your application to the next recruitment stage.",
+    });
     return res.json({
-      message: "Aptitude Assessment Completed. Cutoff not cleared.",
-      score,
-      maxScore: totalMaxScore || 100,
-      percentage: aptitudePercentage,
-      result: "Rejected",
-      isAptitudeQualified: false,
-      nextRound: null,
-      completedAt,
+      message: "Your assessment has been submitted successfully. Please check your registered email for recruitment updates.",
     });
   }
 
   // Aptitude cleared!
   try {
-    await sendAptitudeClearedEmailOnce({ student, invitation, drive, company, score });
+    await sendAptitudeClearedEmailOnce({ student, invitation, drive, company });
   } catch (err) {
     console.warn("Could not send aptitude cleared email:", err?.message);
   }
@@ -1095,15 +1473,8 @@ router.post("/assessment/complete", requireStudent, async (req, res) => {
 
     if (nextRound === "Coding") {
       const codingDurationHours = drive.codingWindowDurationHours || 6;
-      student.codingStatus = "Active";
       student.codingAccessStartsAt = completedAt;
       student.codingAccessExpiresAt = new Date(completedAt.getTime() + codingDurationHours * 60 * 60 * 1000);
-      if (invitation) {
-        invitation.codingStatus = "Active";
-        invitation.codingAccessStartsAt = student.codingAccessStartsAt;
-        invitation.codingAccessExpiresAt = student.codingAccessExpiresAt;
-        invitation.expiresAt = student.codingAccessExpiresAt;
-      }
     }
 
     await student.save();
@@ -1117,20 +1488,33 @@ router.post("/assessment/complete", requireStudent, async (req, res) => {
       await invitation.save();
     }
 
+    if (nextRound === "Coding") {
+      try {
+        await promoteStudentToCodingAssessment({ student, drive, company, invitation });
+      } catch (promoErr) {
+        console.error("[aptitude/complete] Coding invitation failed:", promoErr?.message || promoErr);
+      }
+    } else if (nextRound === "Technical Oral") {
+      try {
+        await promoteStudentToTechnicalAssessment({ student, drive, company, invitation });
+      } catch (promoErr) {
+        console.error("[aptitude/complete] Technical Oral invitation failed:", promoErr?.message || promoErr);
+      }
+    } else if (nextRound === "HR") {
+      if (invitation) {
+        invitation.currentRound = "HR";
+        await invitation.save();
+      }
+    }
+
     return res.json({
-      message: `Aptitude round completed! Next round is ${nextRound}.`,
-      score,
-      maxScore: totalMaxScore || 100,
-      percentage: aptitudePercentage,
-      result: "Qualified",
-      isAptitudeQualified: true,
-      nextRound,
-      completedAt,
+      message: "Your assessment has been submitted successfully. Please check your registered email for recruitment updates.",
     });
   } else {
     student.assessmentStatus = "Completed";
     student.completedAt = completedAt;
-    student.result = "Qualified";
+    student.result = "Pending";
+    student.finalSelectionStatus = "Pending";
     student.overallScore = calculateOverallScore(drive, student);
     await student.save();
 
@@ -1140,19 +1524,13 @@ router.post("/assessment/complete", requireStudent, async (req, res) => {
       invitation.answers = answers;
       invitation.score = score;
       invitation.aptitudeScore = score;
-      invitation.result = "Qualified";
+      invitation.result = "Pending";
+      invitation.finalSelectionStatus = "Pending";
       await invitation.save();
     }
 
     return res.json({
-      message: "Assessment result stored",
-      score,
-      maxScore: totalMaxScore || 100,
-      percentage: aptitudePercentage,
-      result: "Qualified",
-      isAptitudeQualified: true,
-      nextRound: null,
-      completedAt,
+      message: "Your assessment has been submitted successfully. Please check your registered email for recruitment updates.",
     });
   }
 });
@@ -1177,6 +1555,9 @@ router.post("/oral/start", requireStudent, async (req, res) => {
     if (!hasOralRound) {
       return res.status(400).json({ message: "Technical Oral Round is not configured for this hiring drive" });
     }
+    if (student.technicalOralStatus === "Completed" || student.technicalAssessmentStatus === "Completed") {
+      return res.status(409).json({ message: "Technical Oral Round has already been submitted." });
+    }
 
     // Validate candidate has completed and qualified all previous rounds (Aptitude -> Coding)
     if (!canAccessRound(drive, student, "Technical Oral") || student.result === "Rejected") {
@@ -1184,11 +1565,19 @@ router.post("/oral/start", requireStudent, async (req, res) => {
     }
 
     const invitation = await Invitation.findOne({ student: student._id, drive: drive._id });
+    if (
+      !invitation?.technicalAssessmentEmailSent ||
+      !student.technicalAssessmentEmailSent ||
+      normalizeRoundName(student.currentRound) !== "Technical Oral" ||
+      normalizeRoundName(invitation.currentRound) !== "Technical Oral"
+    ) {
+      return res.status(403).json({ message: "A valid Technical Oral invitation is required before starting this round." });
+    }
     let startsAt = invitation?.technicalAssessmentAccessStartsAt || student.technicalAssessmentAccessStartsAt;
     let expiresAt = invitation?.technicalAssessmentAccessExpiresAt || student.technicalAssessmentAccessExpiresAt;
     let technicalState = await syncExpiredTechnicalWindow(student, invitation);
 
-    if (!startsAt || !expiresAt || technicalState === "Not Selected" || !invitation?.technicalAssessmentEmailSent) {
+    if (!startsAt || !expiresAt || technicalState === "Not Selected") {
       return res.status(403).json({
         message: "You have not been invited to the Technical Assessment yet.",
         technicalAssessmentStatus: "Not Selected",
@@ -1223,23 +1612,26 @@ router.post("/oral/start", requireStudent, async (req, res) => {
     }).sort({ createdAt: -1 });
 
     if (interview) {
-      if (interview.status === "Completed") {
+      if (interview.status === "Completed" || interview.status === "Terminated") {
         return res.json(toOralSessionResponse(interview, {
           message: "Technical Oral Round already completed",
         }));
       }
 
-      // Resume existing in-progress session
       return res.json(toOralSessionResponse(interview, {
         message: "Resuming oral interview session",
       }));
     }
 
-    // Generate Question 1
+    // Generate Question 1 tailored to student profile and drive skills
+    const maxQuestions = 10;
     const firstQ = await generateOralQuestion({
       jobRole: drive.jobRole,
       jobDescription: getDriveContext(drive),
+      requiredSkills: drive.requiredSkills || [],
+      candidateProfile: buildCandidateProfileForAI(student, drive),
       questionNumber: 1,
+      maxQuestions,
       previousTurns: [],
     });
 
@@ -1250,7 +1642,7 @@ router.post("/oral/start", requireStudent, async (req, res) => {
       jobRole: drive.jobRole,
       status: "In Progress",
       currentQuestionIndex: 0,
-      maxQuestions: 10,
+      maxQuestions,
       questions: [
         {
           questionNumber: 1,
@@ -1292,7 +1684,7 @@ router.post("/oral/:sessionId/answer", requireStudent, async (req, res) => {
       return res.status(404).json({ message: "Interview session not found or unauthorized" });
     }
 
-    if (interview.status === "Completed") {
+    if (interview.status === "Completed" || interview.status === "Terminated") {
       return res.status(400).json({ message: "Interview session is already completed" });
     }
 
@@ -1308,8 +1700,9 @@ router.post("/oral/:sessionId/answer", requireStudent, async (req, res) => {
     }
 
     const drive = await HiringDrive.findOne({ _id: interview.driveId, company: interview.companyId });
-    if (!drive) {
-      return res.status(404).json({ message: "Hiring drive not found for this interview" });
+    const student = await Student.findById(req.studentId);
+    if (!drive || !student) {
+      return res.status(404).json({ message: "Hiring drive or student not found for this interview" });
     }
 
     // Evaluate answer with Groq
@@ -1336,24 +1729,24 @@ router.post("/oral/:sessionId/answer", requireStudent, async (req, res) => {
 
     if (isLastQuestion) {
       await interview.save();
-      const { summary, result } = await completeOralInterview({ interview, studentId: req.studentId });
+      await completeOralInterview({ interview, studentId: req.studentId });
 
       return res.json({
         isFinished: true,
-        evaluation,
-        overallScore: summary.overallScore,
-        overallFeedback: summary.overallFeedback,
-        result,
+        message: "Your assessment has been submitted successfully. Your responses are under review. Please check your registered email for updates regarding the next round.",
         interview: toOralSessionResponse(interview),
       });
     }
 
-    // Generate Next Question
+    // Generate Next Question tailored to profile and previous turns
     const nextQuestionNumber = currentIndex + 2;
     const nextQ = await generateOralQuestion({
       jobRole: interview.jobRole,
       jobDescription: getDriveContext(drive),
+      requiredSkills: drive.requiredSkills || [],
+      candidateProfile: buildCandidateProfileForAI(student, drive),
       questionNumber: nextQuestionNumber,
+      maxQuestions: interview.maxQuestions,
       previousTurns: interview.questions,
     });
 
@@ -1367,9 +1760,8 @@ router.post("/oral/:sessionId/answer", requireStudent, async (req, res) => {
 
     return res.json({
       isFinished: false,
-      evaluation,
       currentQuestionIndex: interview.currentQuestionIndex,
-      nextQuestion: interview.questions[interview.currentQuestionIndex],
+      nextQuestion: toCandidateQuestion(interview.questions[interview.currentQuestionIndex]),
       answeredCount: countAnsweredQuestions(interview),
     });
   } catch (error) {
@@ -1413,13 +1805,15 @@ router.post("/oral/:sessionId/finish", requireStudent, async (req, res) => {
       }));
     }
 
-    const { summary, result } = await completeOralInterview({ interview, studentId: req.studentId });
+    const { terminationReason = "" } = req.body || {};
+    await completeOralInterview({
+      interview,
+      studentId: req.studentId,
+      terminationReason,
+    });
 
     return res.json(toOralSessionResponse(interview, {
-      message: "Technical Oral Round finished",
-      overallScore: summary.overallScore,
-      overallFeedback: summary.overallFeedback,
-      result,
+      message: "Your assessment has been submitted successfully. Your responses are under review. Please check your registered email for updates regarding the next round.",
     }));
   } catch (error) {
     const statusCode = error.statusCode || 500;
@@ -1427,57 +1821,333 @@ router.post("/oral/:sessionId/finish", requireStudent, async (req, res) => {
   }
 });
 
-const HR_QUESTIONS = [
-  "Tell us about yourself and the experiences most relevant to this role.",
-  "What interested you in this position and our organization?",
-  "Describe a challenging situation at work or school and how you handled it.",
-  "How do you respond to constructive feedback or disagreement with a teammate?",
-  "What are your professional goals for the next few years?",
-];
+// ==========================================
+// AI HR INTERVIEW ROUND (8 QUESTIONS) ROUTES
+// ==========================================
 
-router.get("/hr/questions", requireStudent, async (req, res) => {
-  const student = await Student.findById(req.studentId);
-  const drive = student ? await HiringDrive.findById(student.drive) : null;
-  if (!student || !drive || !getDriveRounds(drive).includes("HR") || !canAccessRound(drive, student, "HR")) {
-    return res.status(403).json({ message: "The HR round is not available yet." });
+function countHRAnswered(interview) {
+  return interview.questions.filter((q) => q.score !== null && q.score !== undefined).length;
+}
+
+function toHRSessionResponse(interview, extra = {}) {
+  return {
+    sessionId: interview._id,
+    jobRole: interview.jobRole,
+    status: interview.status,
+    currentQuestionIndex: interview.currentQuestionIndex,
+    maxQuestions: interview.maxQuestions,
+    currentQuestion: toCandidateQuestion(interview.questions[interview.currentQuestionIndex]),
+    answeredCount: countHRAnswered(interview),
+    questions: interview.questions.map(toCandidateQuestion),
+    isFinished: interview.status === "Completed" || interview.status === "Terminated",
+    ...extra,
+  };
+}
+
+async function completeHRInterview({ interview, studentId, terminationReason = "" }) {
+  const drive = await HiringDrive.findById(interview.driveId);
+  const student = await Student.findById(studentId);
+  if (!drive || !student) {
+    const error = new Error("Interview owner or hiring drive not found");
+    error.statusCode = 404;
+    throw error;
   }
-  res.json({ questions: HR_QUESTIONS });
-});
 
-router.post("/hr/submit", requireStudent, async (req, res) => {
+  const answeredCount = countHRAnswered(interview);
+  if (!terminationReason && answeredCount < interview.maxQuestions) {
+    const error = new Error(`All ${interview.maxQuestions} HR questions must be answered before finishing the HR interview.`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const summary = await generateFinalHRSummary({
+    jobRole: interview.jobRole,
+    turns: interview.questions,
+  });
+
+  const completedAt = new Date();
+  interview.status = terminationReason ? "Terminated" : "Completed";
+  interview.completedAt = completedAt;
+  interview.overallScore = Math.min(Math.max(Number(summary.overallScore) || 0, 0), 100);
+  interview.communicationAssessment = summary.communicationAssessment;
+  interview.overallFeedback = terminationReason
+    ? `${terminationReason} ${summary.overallFeedback}`
+    : summary.overallFeedback;
+  interview.strengths = summary.strengths || [];
+  interview.areasForImprovement = summary.areasForImprovement || [];
+  interview.terminationReason = terminationReason || "";
+  interview.relevanceAvg = summary.relevanceAvg;
+  interview.communicationClarityAvg = summary.communicationClarityAvg;
+  interview.confidenceAvg = summary.confidenceAvg;
+  interview.professionalAttitudeAvg = summary.professionalAttitudeAvg;
+  interview.problemSolvingAvg = summary.problemSolvingAvg;
+  interview.teamworkAdaptabilityAvg = summary.teamworkAdaptabilityAvg;
+  interview.roleAlignmentAvg = summary.roleAlignmentAvg;
+  await interview.save();
+
+  student.hrScore = interview.overallScore;
+  student.hrStatus = "Completed";
+  student.hrInterview = interview._id;
+  student.hrAnswers = interview.questions.map((q) => ({
+    questionNumber: q.questionNumber,
+    competencyArea: q.competencyArea,
+    question: q.question,
+    spokenAnswer: q.spokenAnswer,
+    score: q.score,
+    feedback: q.feedback,
+  }));
+
+  student.roundResults = (student.roundResults || []).filter((r) => normalizeRoundName(r.roundName) !== "HR");
+  student.roundResults.push({
+    roundName: "HR",
+    status: "Completed",
+    score: interview.overallScore,
+    maxScore: 100,
+    startedAt: interview.startedAt,
+    completedAt,
+    submission: {
+      hrInterviewId: interview._id,
+      overallScore: interview.overallScore,
+      communicationAssessment: interview.communicationAssessment,
+      strengths: interview.strengths,
+      areasForImprovement: interview.areasForImprovement,
+      overallFeedback: interview.overallFeedback,
+    },
+  });
+
+  if (terminationReason && !student.disqualifiedRounds.map(normalizeRoundName).includes("HR")) {
+    student.disqualifiedRounds.push("HR");
+    student.disqualificationReason = terminationReason;
+  }
+
+  student.currentRound = getNextRound(drive, "HR") || "HR";
+  student.overallScore = calculateOverallScore(drive, student);
+  student.result = "Pending";
+  student.finalSelectionStatus = "Pending";
+  student.assessmentStatus = "Completed";
+  student.completedAt = completedAt;
+  await student.save();
+
+  await Invitation.findOneAndUpdate(
+    { student: student._id, drive: drive._id },
+    {
+      hrScore: interview.overallScore,
+      hrStatus: "Completed",
+      currentRound: student.currentRound,
+      assessmentStatus: "Completed",
+      completedAt,
+      overallScore: student.overallScore,
+      result: student.result,
+      finalSelectionStatus: student.finalSelectionStatus,
+    }
+  );
+
+  return { summary };
+}
+
+router.post("/hr/start", requireStudent, async (req, res) => {
   try {
     const student = await Student.findById(req.studentId);
-    const drive = student ? await HiringDrive.findById(student.drive) : null;
-    if (!student || !drive || !getDriveRounds(drive).includes("HR") || !canAccessRound(drive, student, "HR")) {
-      return res.status(403).json({ message: "The HR round is not available yet." });
+    if (!student) return res.status(404).json({ message: "Student not found" });
+
+    const drive = await HiringDrive.findById(student.drive);
+    if (!drive) return res.status(404).json({ message: "Hiring drive not found" });
+
+    if (!getDriveRounds(drive).includes("HR")) {
+      return res.status(400).json({ message: "HR Interview round is not configured for this hiring drive" });
     }
-    const answers = req.body?.answers && typeof req.body.answers === "object" ? req.body.answers : {};
-    if (HR_QUESTIONS.some((_, i) => !String(answers[i] || "").trim())) {
-      return res.status(400).json({ message: "Please answer all HR questions before submitting." });
+    if (student.hrStatus === "Completed" || (student.hrScore !== null && student.hrScore !== undefined)) {
+      return res.status(409).json({ message: "HR Interview has already been submitted." });
     }
-    const completedAt = new Date();
-    const score = 100;
-    student.hrAnswers = answers;
-    student.hrScore = score;
-    student.roundResults = (student.roundResults || []).filter(r => normalizeRoundName(r.roundName) !== "HR");
-    student.roundResults.push({ roundName: "HR", status: "Completed", score, maxScore: 100, completedAt, submission: answers });
-    student.currentRound = getNextRound(drive, "HR") || "HR";
-    student.result = determineFinalResult(drive, student);
-    if (student.result !== "Pending") {
-      student.assessmentStatus = "Completed";
-      student.completedAt = completedAt;
-      student.overallScore = calculateOverallScore(drive, student);
+
+    if (!canAccessRound(drive, student, "HR") || student.result === "Rejected") {
+      return res.status(403).json({ message: "You must complete and qualify previous rounds before accessing the HR Interview" });
     }
-    await student.save();
+
     const invitation = await Invitation.findOne({ student: student._id, drive: drive._id });
+    const hrStartsAt = invitation?.hrAccessStartsAt || student.hrAccessStartsAt;
+    const expiresAt = invitation?.hrAccessExpiresAt || student.hrAccessExpiresAt;
+    if (
+      !invitation?.hrEmailSent ||
+      !student.hrEmailSent ||
+      normalizeRoundName(student.currentRound) !== "HR" ||
+      normalizeRoundName(invitation.currentRound) !== "HR" ||
+      !hrStartsAt ||
+      Date.now() < new Date(hrStartsAt).getTime() ||
+      !expiresAt
+    ) {
+      return res.status(403).json({ message: "A valid HR interview invitation is required before starting this round." });
+    }
+    if (expiresAt && Date.now() > new Date(expiresAt).getTime() && student.hrStatus !== "Completed") {
+      student.hrStatus = "Expired";
+      await student.save();
+      return res.status(403).json({ message: "Your HR Interview access window has expired." });
+    }
+
+    let interview = await HRInterview.findOne({
+      studentId: student._id,
+      driveId: drive._id,
+      companyId: drive.company,
+      status: { $ne: "Terminated" },
+    }).sort({ createdAt: -1 });
+
+    if (interview) {
+      if (interview.status === "Completed") {
+        return res.json(toHRSessionResponse(interview, { message: "HR Interview already completed" }));
+      }
+      return res.json(toHRSessionResponse(interview, { message: "Resuming HR Interview session" }));
+    }
+
+    const generatedQuestions = await generateHRQuestions({
+      jobRole: drive.jobRole,
+      jobDescription: getDriveContext(drive),
+      requiredSkills: drive.requiredSkills || [],
+      candidateProfile: buildCandidateProfileForAI(student, drive),
+      hrInterviewConfig: drive.hrInterviewConfig,
+    });
+
+    interview = await HRInterview.create({
+      studentId: student._id,
+      driveId: drive._id,
+      companyId: drive.company,
+      jobRole: drive.jobRole,
+      status: "In Progress",
+      currentQuestionIndex: 0,
+      maxQuestions: generatedQuestions.length,
+      questions: generatedQuestions,
+    });
+
+    student.hrInterview = interview._id;
+    student.hrStatus = "In Progress";
+    student.currentRound = "HR";
+    await student.save();
+
     if (invitation) {
-      invitation.currentRound = student.currentRound;
-      invitation.result = student.result;
+      invitation.hrStatus = "In Progress";
+      invitation.currentRound = "HR";
       await invitation.save();
     }
-    res.json({ message: "HR round submitted successfully.", score, result: student.result });
+
+    return res.json(toHRSessionResponse(interview, { message: "HR Interview started" }));
   } catch (error) {
-    res.status(500).json({ message: error.message || "HR round submission failed." });
+    console.error("[Synthora HR] Start HR error:", error);
+    return res.status(500).json({ message: "Failed to initialize HR Interview", error: error.message });
+  }
+});
+
+router.post("/hr/:sessionId/answer", requireStudent, async (req, res) => {
+  try {
+    const { spokenAnswer = "" } = req.body || {};
+    const interview = await HRInterview.findOne({
+      _id: req.params.sessionId,
+      studentId: req.studentId,
+    });
+
+    if (!interview) {
+      return res.status(404).json({ message: "HR Interview session not found or unauthorized" });
+    }
+
+    if (interview.status === "Completed" || interview.status === "Terminated") {
+      return res.status(400).json({ message: "HR Interview session is already finalized" });
+    }
+
+    const currentIndex = interview.currentQuestionIndex;
+    const currentQ = interview.questions[currentIndex];
+    if (!currentQ) {
+      return res.status(400).json({ message: "Active HR question not found" });
+    }
+
+    if (currentQ.score !== null && currentQ.score !== undefined) {
+      return res.status(400).json({ message: "Current question was already evaluated" });
+    }
+
+    const evaluation = await evaluateHRAnswer({
+      jobRole: interview.jobRole,
+      competencyArea: currentQ.competencyArea,
+      question: currentQ.question,
+      answer: spokenAnswer,
+    });
+
+    currentQ.spokenAnswer = spokenAnswer;
+    currentQ.score = evaluation.score;
+    currentQ.relevance = evaluation.relevance;
+    currentQ.communicationClarity = evaluation.communicationClarity;
+    currentQ.confidence = evaluation.confidence;
+    currentQ.professionalAttitude = evaluation.professionalAttitude;
+    currentQ.problemSolving = evaluation.problemSolving;
+    currentQ.teamworkAdaptability = evaluation.teamworkAdaptability;
+    currentQ.roleAlignment = evaluation.roleAlignment;
+    currentQ.feedback = evaluation.feedback;
+    currentQ.isSatisfactory = evaluation.isSatisfactory;
+    currentQ.answeredAt = new Date();
+
+    const isLastQuestion = currentIndex >= interview.maxQuestions - 1 || currentIndex >= interview.questions.length - 1;
+
+    if (isLastQuestion) {
+      await interview.save();
+      await completeHRInterview({ interview, studentId: req.studentId });
+      return res.json({
+        isFinished: true,
+        message: "Your assessment has been submitted successfully. Your responses are under review. Please check your registered email for updates regarding the next round.",
+        interview: toHRSessionResponse(interview),
+      });
+    }
+
+    interview.currentQuestionIndex = currentIndex + 1;
+    await interview.save();
+
+    return res.json({
+      isFinished: false,
+      currentQuestionIndex: interview.currentQuestionIndex,
+      nextQuestion: toCandidateQuestion(interview.questions[interview.currentQuestionIndex]),
+      answeredCount: countHRAnswered(interview),
+    });
+  } catch (error) {
+    console.error("[Synthora HR] Answer evaluation error:", error);
+    return res.status(error.statusCode || 500).json({ message: error.message || "Failed to evaluate HR answer" });
+  }
+});
+
+router.get("/hr/:sessionId", requireStudent, async (req, res) => {
+  try {
+    const interview = await HRInterview.findOne({
+      _id: req.params.sessionId,
+      studentId: req.studentId,
+    });
+    if (!interview) {
+      return res.status(404).json({ message: "HR Interview session not found" });
+    }
+    res.json(toHRSessionResponse(interview));
+  } catch (error) {
+    res.status(500).json({ message: "Failed to load HR session", error: error.message });
+  }
+});
+
+router.post("/hr/:sessionId/finish", requireStudent, async (req, res) => {
+  try {
+    const interview = await HRInterview.findOne({
+      _id: req.params.sessionId,
+      studentId: req.studentId,
+    });
+    if (!interview) {
+      return res.status(404).json({ message: "HR Interview session not found" });
+    }
+    if (interview.status === "Completed" || interview.status === "Terminated") {
+      return res.json(toHRSessionResponse(interview));
+    }
+
+    const { terminationReason = "" } = req.body || {};
+    await completeHRInterview({
+      interview,
+      studentId: req.studentId,
+      terminationReason,
+    });
+
+    return res.json(toHRSessionResponse(interview, {
+      message: "Your assessment has been submitted successfully. Your responses are under review. Please check your registered email for updates regarding the next round.",
+    }));
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ message: error.message || "Failed to finish HR interview" });
   }
 });
 

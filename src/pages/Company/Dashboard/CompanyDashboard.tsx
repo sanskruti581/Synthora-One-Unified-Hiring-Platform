@@ -56,7 +56,7 @@ export default function CompanyDashboard() {
         examDate: editExamDate,
         examTime: editExamTime,
         timeZone: activeDriveForSchedule.timeZone || "Asia/Kolkata",
-        examEndTime: editExamEndTime || undefined,
+        examEndTime: editExamEndTime,
         durationMinutes: Number(editDurationMinutes) || activeDriveForSchedule.durationMinutes,
         notifyStudents,
       });
@@ -64,7 +64,13 @@ export default function CompanyDashboard() {
       setDrives((current) =>
         current.map((d) => (d._id === activeDriveForSchedule._id ? { ...d, ...res.data.drive } : d))
       );
-      setMessage(`Exam schedule updated for ${activeDriveForSchedule.driveName} to ${editExamDate} (${editExamTime}${editExamEndTime ? ` - ${editExamEndTime}` : ""})!`);
+      const notificationFailures = res.data.notificationFailures || [];
+      const notificationSummary = notifyStudents
+        ? ` Invitation emails accepted: ${res.data.notifiedStudents ?? 0}; failed: ${notificationFailures.length}.${notificationFailures.length
+          ? ` Failed: ${notificationFailures.map(({ email, error }) => `${email} (${error})`).join("; ")}.`
+          : ""}`
+        : "";
+      setMessage(`Exam schedule saved for ${activeDriveForSchedule.driveName} to ${editExamDate} (${editExamTime}${editExamEndTime ? ` - ${editExamEndTime}` : ""}).${notificationSummary}`);
       setActiveDriveForSchedule(null);
     } catch (err: unknown) {
       const msg =
@@ -124,7 +130,7 @@ export default function CompanyDashboard() {
       </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_0.65fr]">
-        <section className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur">
+        <section id="hiring-drives" className="scroll-mt-24 rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <h2 className="text-lg font-extrabold text-synthora-text">Hiring Drives</h2>

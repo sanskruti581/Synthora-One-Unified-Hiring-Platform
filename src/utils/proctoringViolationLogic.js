@@ -4,7 +4,8 @@ export function isScreenshotShortcut(event) {
 
 export const DEFAULT_PROCTORING_CONFIG = {
   warningThreshold: 1,
-  autoSubmitThreshold: 2,
+  finalWarningThreshold: 2,
+  autoSubmitThreshold: 3, // Max 2 violations allowed; 3rd violation terminates/disqualifies
   warningGracePeriodMs: 5000,
 };
 
@@ -43,6 +44,8 @@ export function evaluateViolationState(previousState, event, config = DEFAULT_PR
 
   if (shouldAutoSubmit) {
     warningLevel = "auto-submit";
+  } else if (nextViolationCount >= (config.finalWarningThreshold ?? 2)) {
+    warningLevel = "final-warning";
   } else if (nextViolationCount >= config.warningThreshold) {
     warningLevel = "warning";
   }
@@ -54,4 +57,15 @@ export function evaluateViolationState(previousState, event, config = DEFAULT_PR
     event,
     autoSubmitted: previousState.autoSubmitted || shouldAutoSubmit,
   };
+}
+
+export function formatViolationBanner(violationCount, maxAllowed = 2, rawReason = "") {
+  const base = rawReason ? `${rawReason} ` : "";
+  if (violationCount <= 1) {
+    return `${base}Warning (1/${maxAllowed}): Leaving the assessment screen or switching tabs is prohibited.`;
+  }
+  if (violationCount === 2) {
+    return `${base}Final Warning (2/${maxAllowed}): One more screen violation will terminate and disqualify this round.`;
+  }
+  return `${base}Policy Limit Exceeded (${violationCount}/${maxAllowed}): This round has been terminated due to repeated screen violations.`;
 }
