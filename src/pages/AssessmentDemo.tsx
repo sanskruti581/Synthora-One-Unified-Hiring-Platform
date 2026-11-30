@@ -44,6 +44,8 @@ const questions: Question[] = [
 export default function AssessmentDemo() {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [submitted, setSubmitted] = useState(false);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const currentQuestion = questions[currentIndex];
 
   const score = useMemo(() => {
     return questions.reduce((count, question) => {
@@ -59,6 +61,7 @@ export default function AssessmentDemo() {
     if (submitted) {
       setAnswers({});
       setSubmitted(false);
+      setCurrentIndex(0);
       return;
     }
 
@@ -66,40 +69,54 @@ export default function AssessmentDemo() {
   };
 
   return (
-    <main className="min-h-screen bg-synthora-radial px-5 py-10 text-white sm:px-8 lg:px-16">
-      <div className="mx-auto max-w-5xl rounded-[32px] border border-white/15 bg-[#21085F]/80 p-6 shadow-[0_24px_64px_rgba(0,0,0,0.28)] backdrop-blur-2xl sm:p-8 lg:p-10">
+    <main className="min-h-screen bg-synthora-radial px-5 py-10 text-slate-900 sm:px-8 lg:px-16">
+      <div className="mx-auto max-w-5xl rounded-3xl border border-slate-200 bg-white/95 p-6 shadow-xl shadow-slate-900/10 backdrop-blur-xl sm:p-8 lg:p-10">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.25em] text-[#FF9FC2]">Aptitude Demo</p>
+            <p className="text-sm font-extrabold uppercase tracking-[0.2em] text-sky-700">Aptitude Demo</p>
             <h1 className="mt-2 text-3xl font-black sm:text-4xl">Try a sample aptitude round</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-7 text-white/75 sm:text-base">
+            <p className="mt-3 max-w-2xl text-sm leading-7 text-slate-600 sm:text-base">
               This is a lightweight preview of the assessment experience for Synthora.One. You can test the flow and
               see how the interface works.
             </p>
           </div>
           <Link
             to="/"
-            className="inline-flex items-center justify-center rounded-full border border-white/30 bg-white/10 px-5 py-3 text-sm font-semibold transition hover:bg-white/20"
+            className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:border-sky-400 hover:text-sky-700"
           >
             Back to Home
           </Link>
           <Link
             to="/technical-oral-demo"
-            className="inline-flex items-center justify-center rounded-full bg-white px-5 py-3 text-sm font-semibold text-[#5A22E6] transition hover:-translate-y-0.5"
+            className="inline-flex items-center justify-center rounded-xl bg-sky-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-sky-700"
           >
             Technical Oral Demo
           </Link>
         </div>
 
-        <div className="mt-8 grid gap-4 rounded-[24px] border border-white/15 bg-white/10 p-4 sm:p-6">
-          {questions.map((question, index) => (
-            <div key={question.id} className="rounded-[20px] border border-white/10 bg-[#2d0f6a]/70 p-4 sm:p-5">
+        <div className="mt-8 grid gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-6">
+          {submitted ? (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center">
+              <p className="text-sm font-extrabold uppercase tracking-wider text-emerald-700">Sample complete</p>
+              <p className="mt-2 text-3xl font-black text-slate-900">{score} / {questions.length}</p>
+              <p className="mt-2 text-sm text-slate-600">Your sample results are ready. Retake the demo to try again.</p>
+            </div>
+          ) : (
+          <>
+            <div className="mb-1 flex items-center justify-between gap-3 px-1">
+              <p className="text-sm font-bold text-slate-700">Question {currentIndex + 1} of {questions.length}</p>
+              <div className="flex gap-1.5" aria-label="Question progress">
+                {questions.map((question, index) => <span key={question.id} className={`h-2 w-7 rounded-full ${index === currentIndex ? "bg-sky-600" : answers[question.id] ? "bg-emerald-500" : "bg-slate-200"}`} />)}
+              </div>
+            </div>
+          {questions.slice(currentIndex, currentIndex + 1).map((question, index) => (
+            <div key={question.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
               <div className="mb-4 flex items-center justify-between gap-3">
                 <h2 className="text-lg font-semibold">
-                  {index + 1}. {question.question}
+                  {currentIndex + 1}. {question.question}
                 </h2>
-                <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-white/70">
-                  {submitted ? (answers[question.id] === question.answer ? "Correct" : "Review") : "Pending"}
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-[0.15em] text-slate-600">
+                  {answers[question.id] ? "Answered" : "Choose one"}
                 </span>
               </div>
               <div className="grid gap-3">
@@ -113,8 +130,8 @@ export default function AssessmentDemo() {
                       onClick={() => handleSelect(question.id, option)}
                       className={`rounded-2xl border px-4 py-3 text-left text-sm font-medium transition ${
                         selected
-                          ? "border-[#FF5DA2] bg-[#FF5DA2]/20 text-white"
-                          : "border-white/10 bg-white/5 text-white/80 hover:bg-white/10"
+                          ? "border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500/30"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50"
                       }`}
                     >
                       {option}
@@ -126,19 +143,16 @@ export default function AssessmentDemo() {
           ))}
 
           <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-sm text-white/70">
-              {submitted
-                ? `You scored ${score} out of ${questions.length}.`
-                : "Select answers and submit to see your score."}
-            </p>
-            <button
-              type="button"
-              onClick={handleSubmit}
-              className="rounded-full bg-white px-6 py-3 text-sm font-semibold text-[#5A22E6] transition hover:-translate-y-0.5"
-            >
-              {submitted ? "Retake Demo" : "Submit Demo"}
-            </button>
+            <button type="button" onClick={() => setCurrentIndex((index) => Math.max(0, index - 1))} disabled={currentIndex === 0} className="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:border-sky-400 disabled:cursor-not-allowed disabled:opacity-50">Previous</button>
+            {currentIndex < questions.length - 1 ? (
+              <button type="button" onClick={() => setCurrentIndex((index) => Math.min(questions.length - 1, index + 1))} disabled={!answers[currentQuestion.id]} className="rounded-xl bg-sky-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50">Next question</button>
+            ) : (
+              <button type="button" onClick={handleSubmit} disabled={!answers[currentQuestion.id]} className="rounded-xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">Submit demo</button>
+            )}
           </div>
+          </>
+          )}
+          {submitted && <button type="button" onClick={handleSubmit} className="mt-5 w-full rounded-xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white transition hover:bg-slate-700">Retake Demo</button>}
         </div>
       </div>
     </main>

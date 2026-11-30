@@ -39,7 +39,7 @@ export default function AuthLayout({ eyebrow, title, description, children }: Au
           <p className="mt-5 max-w-xl text-base leading-8 text-slate-600 dark:text-slate-300">{description}</p>
           <div className="mt-8 grid max-w-xl grid-cols-3 gap-3">
             {["Company setup", "Drive scheduling", "Student access"].map((item) => (
-              <div key={item} className="rounded-2xl border border-white/60 bg-white/70 p-4 text-sm font-semibold text-slate-700 shadow-sm backdrop-blur dark:border-white/10 dark:bg-white/10 dark:text-slate-200">
+              <div key={item} className="rounded-2xl border border-slate-200 bg-white/80 p-5 text-base font-semibold text-slate-700 shadow-sm backdrop-blur dark:border-white/10 dark:bg-white/10 dark:text-slate-200">
                 {item}
               </div>
             ))}

@@ -79,7 +79,9 @@ export default function TechnicalOralRound() {
 
   // Camera & Proctoring state
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [cameraError, setCameraError] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
+  const [hasEnteredFullscreen, setHasEnteredFullscreen] = useState(Boolean(document.fullscreenElement));
   const [isProctorArmed, setIsProctorArmed] = useState(false);
   const [isTerminatedByViolation, setIsTerminatedByViolation] = useState(false);
 
@@ -118,9 +120,6 @@ export default function TechnicalOralRound() {
           setMaxQuestions(demoSession.maxQuestions);
           setCurrentQuestion(demoSession.currentQuestion || null);
           setCurrentQuestionIndex(0);
-          if (demoSession.currentQuestion?.question) {
-            speakText(demoSession.currentQuestion.question);
-          }
           return;
         }
 
@@ -139,7 +138,7 @@ export default function TechnicalOralRound() {
         setCurrentQuestion(activeQ);
         setCurrentQuestionIndex(response.data.currentQuestionIndex || 0);
 
-        if (activeQ?.question) {
+        if (activeQ?.question && document.fullscreenElement) {
           speakText(activeQ.question);
         }
       } catch (err: unknown) {
@@ -161,20 +160,41 @@ export default function TechnicalOralRound() {
   // Setup Camera for Proctoring
   useEffect(() => {
     let stream: MediaStream | null = null;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Camera access requires a supported browser and a secure connection (HTTPS or localhost).");
+      return;
+    }
     navigator.mediaDevices
       ?.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
       .then((s) => {
         stream = s;
+        setCameraError("");
         setCameraStream(s);
       })
       .catch((err) => {
         console.warn("Could not start video for proctoring:", err);
+        const name = (err as { name?: string })?.name;
+        setCameraError(name === "NotAllowedError" || name === "PermissionDeniedError"
+          ? "Camera permission is blocked. Allow camera access in your browser’s site settings, then retry."
+          : name === "NotFoundError"
+            ? "No camera was found. Connect a camera and retry."
+            : "Camera could not start. Check that it is not in use by another app, then retry.");
       });
 
     return () => {
       stream?.getTracks().forEach((track) => track.stop());
     };
   }, []);
+
+  const retryCamera = async () => {
+    setCameraError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      setCameraStream(stream);
+    } catch {
+      setCameraError("Camera permission is still unavailable. Check browser permissions and close other apps using the camera.");
+    }
+  };
 
   useEffect(() => {
     if (videoRef.current && cameraStream && videoRef.current.srcObject !== cameraStream) {
@@ -183,8 +203,16 @@ export default function TechnicalOralRound() {
     }
   }, [cameraStream]);
 
+  useEffect(() => () => {
+    cameraStream?.getTracks().forEach((track) => track.stop());
+  }, [cameraStream]);
+
   useEffect(() => {
-    const handleFullscreenState = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const handleFullscreenState = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (active) setHasEnteredFullscreen(true);
+    };
     document.addEventListener("fullscreenchange", handleFullscreenState);
     return () => document.removeEventListener("fullscreenchange", handleFullscreenState);
   }, []);
@@ -202,7 +230,7 @@ export default function TechnicalOralRound() {
     recordViolation,
   } = useRoundProctoring({
     round: "Technical Oral",
-    isActive: !isInitializing && !isFinished && isProctorArmed && !isTerminatedByViolation,
+    isActive: !isInitializing && !isFinished && hasEnteredFullscreen && isProctorArmed && !isTerminatedByViolation,
     isDemoMode,
     maxAllowedViolations: 2,
     onTerminate: async (reason) => {
@@ -238,7 +266,7 @@ export default function TechnicalOralRound() {
   });
 
   useTabFocusMonitor({
-    isActive: !isInitializing && !isFinished && isProctorArmed,
+    isActive: !isInitializing && !isFinished && hasEnteredFullscreen && isProctorArmed,
     onViolation: (reason, details) => {
       void recordViolation(details?.eventType ?? "tab-switch", reason, {
         source: "oral-tab-focus",
@@ -246,6 +274,16 @@ export default function TechnicalOralRound() {
       });
     },
   });
+
+  useEffect(() => {
+    const handleFullscreenExit = () => {
+      if (!document.fullscreenElement && hasEnteredFullscreen && isProctorArmed && !isFinished) {
+        void recordViolation("fullscreen", "Fullscreen mode was exited during the Technical Oral Round.");
+      }
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenExit);
+    return () => document.removeEventListener("fullscreenchange", handleFullscreenExit);
+  }, [hasEnteredFullscreen, isFinished, isProctorArmed, recordViolation]);
 
   // Submit Answer
   const handleAnswerSubmit = useCallback(async () => {
@@ -356,7 +394,7 @@ export default function TechnicalOralRound() {
 
   // Question Timer
   useEffect(() => {
-    if (isInitializing || isSubmittingAnswer || isFinished) return;
+    if (isInitializing || isSubmittingAnswer || isFinished || !isFullscreen) return;
 
     timerRef.current = window.setInterval(() => {
       setTimeLeft((prev) => {
@@ -372,14 +410,15 @@ export default function TechnicalOralRound() {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [handleAnswerSubmit, isSubmittingAnswer, isFinished, isInitializing, currentQuestionIndex]);
+  }, [handleAnswerSubmit, isSubmittingAnswer, isFinished, isInitializing, isFullscreen, currentQuestionIndex]);
 
   const requestFullscreen = async () => {
     try {
       await document.documentElement.requestFullscreen();
       setIsFullscreen(true);
+      if (currentQuestion?.question) speakText(currentQuestion.question);
     } catch {
-      // ignore
+      setMicError("Fullscreen permission is required for the interview. Please allow it and try again.");
     }
   };
 
@@ -389,7 +428,6 @@ export default function TechnicalOralRound() {
     return "text-rose-500";
   }, [timeLeft]);
 
-  const hasAnswerInput = Boolean(spokenTranscript.trim() || interimText.trim() || manualAnswer.trim());
 
   // Keep the completion screen limited to a submission confirmation.
   if (isFinished) {
@@ -462,8 +500,9 @@ export default function TechnicalOralRound() {
             <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-slate-900 border border-slate-800">
               <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover -scale-x-100" />
               {!cameraStream ? (
-                <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-400">
-                  Initializing camera...
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-xs text-slate-300">
+                  <span>{cameraError || "Requesting camera permission…"}</span>
+                  {cameraError ? <button type="button" onClick={() => void retryCamera()} className="cursor-pointer rounded-lg bg-sky-500 px-3 py-2 font-bold text-slate-950 hover:bg-sky-400">Retry camera</button> : null}
                 </div>
               ) : null}
 
@@ -594,6 +633,10 @@ export default function TechnicalOralRound() {
                 <Mic className="h-4 w-4 text-sky-500" />
                 Your Spoken Answer (Live Transcript)
               </span>
+              <span role="status" className={`ml-auto mr-3 inline-flex items-center gap-1.5 text-xs font-bold ${isListening ? "text-rose-500" : spokenTranscript.trim() ? "text-emerald-600 dark:text-emerald-400" : "text-slate-500"}`}>
+                <span className={`h-2 w-2 rounded-full ${isListening ? "animate-pulse bg-rose-500" : spokenTranscript.trim() ? "bg-emerald-500" : "bg-slate-400"}`} />
+                {isListening ? "Microphone listening" : spokenTranscript.trim() ? "Transcript captured" : "Microphone off"}
+              </span>
 
               {(spokenTranscript || interimText || manualAnswer) ? (
                 <button
@@ -668,9 +711,9 @@ export default function TechnicalOralRound() {
 
               <button
                 type="button"
-                disabled={isSubmittingAnswer || !hasAnswerInput}
+                disabled={isSubmittingAnswer}
                 onClick={handleAnswerSubmit}
-                className="inline-flex h-12 items-center gap-2 rounded-2xl bg-slate-950 px-6 text-sm font-extrabold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200"
+                className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-2xl bg-slate-950 px-6 text-sm font-extrabold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200"
               >
                 {isSubmittingAnswer ? (
                   <>
@@ -689,6 +732,19 @@ export default function TechnicalOralRound() {
 
         </section>
       </div>
+      {!isFullscreen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/95 px-5 text-center text-white backdrop-blur-xl">
+          <div className="max-w-md rounded-3xl border border-sky-400/20 bg-slate-900 p-8 shadow-2xl">
+            <Maximize2 className="mx-auto h-10 w-10 text-sky-400" />
+            <h2 className="mt-4 text-2xl font-extrabold">Enter fullscreen to begin</h2>
+            <p className="mt-3 text-sm leading-6 text-slate-300">The interview is paused while fullscreen is off. Your current question and answer remain saved.</p>
+            {micError && <p role="alert" className="mt-4 text-sm font-semibold text-rose-300">{micError}</p>}
+            <button type="button" onClick={requestFullscreen} className="mt-6 inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-500 px-5 text-sm font-extrabold text-slate-950 hover:bg-sky-400">
+              <Maximize2 className="h-4 w-4" /> Enter fullscreen
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

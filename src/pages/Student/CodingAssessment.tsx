@@ -79,6 +79,7 @@ export default function CodingAssessment() {
 
   // Proctoring & Lifecycle States
   const [hasStartedExam, setHasStartedExam] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [isSecuringExam, setIsSecuringExam] = useState(false);
   const [isProctorArmed, setIsProctorArmed] = useState(false);
@@ -95,6 +96,12 @@ export default function CodingAssessment() {
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const monacoEditorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const internalClipboardRef = useRef<string>("");
+
+  useEffect(() => {
+    const updateFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    return () => document.removeEventListener("fullscreenchange", updateFullscreen);
+  }, []);
 
   // Multi-Language Editor States
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
@@ -469,8 +476,22 @@ export default function CodingAssessment() {
         try {
           await document.documentElement.requestFullscreen();
         } catch {
-          // Gracefully continue if browser requires direct click gesture
+          setMessage("Fullscreen permission is required to start. Please allow fullscreen and try again.");
+          stream?.getTracks().forEach((track) => track.stop());
+          setCameraStream(null);
+          setIsCameraReady(false);
+          setIsMicReady(false);
+          return;
         }
+      }
+
+      if (!document.fullscreenElement) {
+        setMessage("Fullscreen could not be enabled. Please try again from this browser window.");
+        stream?.getTracks().forEach((track) => track.stop());
+        setCameraStream(null);
+        setIsCameraReady(false);
+        setIsMicReady(false);
+        return;
       }
 
       if (isDemoMode) {
@@ -1440,6 +1461,19 @@ export default function CodingAssessment() {
                 <span>{isSubmitting ? "Submitting..." : "Confirm & Submit"}</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {hasStartedExam && !isFullscreen && !completionMessage && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/95 px-5 text-center text-white backdrop-blur-xl">
+          <div className="max-w-md rounded-3xl border border-sky-400/20 bg-slate-900 p-8 shadow-2xl">
+            <Lock className="mx-auto h-10 w-10 text-sky-400" />
+            <h2 className="mt-4 text-2xl font-extrabold">Coding assessment paused</h2>
+            <p className="mt-3 text-sm leading-6 text-slate-300">Return to fullscreen to continue. Your code and current question remain saved.</p>
+            {message && <p role="alert" className="mt-4 text-sm font-semibold text-rose-300">{message}</p>}
+            <button type="button" onClick={() => void document.documentElement.requestFullscreen().then(() => setMessage("")).catch(() => setMessage("Fullscreen is blocked. Allow it in browser site settings, then try again."))} className="mt-6 inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-500 px-5 text-sm font-extrabold text-slate-950 hover:bg-sky-400">
+              <Lock className="h-4 w-4" /> Return to fullscreen
+            </button>
           </div>
         </div>
       )}

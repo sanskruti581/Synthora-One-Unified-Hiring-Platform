@@ -132,11 +132,13 @@ export default function Assessment() {
 
   // Attach stream to video element
   useEffect(() => {
-    if (videoRef.current && cameraStream && videoRef.current.srcObject !== cameraStream) {
-      videoRef.current.srcObject = cameraStream;
-      videoRef.current.play().catch(() => undefined);
-    }
-  }, [cameraStream]);
+    // The stream is requested in the pre-exam room, before this video element
+    // exists. Re-run when the exam view mounts so the live stream is attached.
+    const video = videoRef.current;
+    if (!video || !cameraStream) return;
+    if (video.srcObject !== cameraStream) video.srcObject = cameraStream;
+    void video.play().catch(() => undefined);
+  }, [cameraStream, hasStartedExam]);
 
   // Stop camera on unmount
   useEffect(() => {
@@ -311,6 +313,12 @@ export default function Assessment() {
   // ── Submit logic ─────────────────────────────────────────────────────────────
   const submitNow = useCallback(async (reason?: string) => {
     if (hasSubmittedRef.current) return;
+    // Manual submission is only allowed after every question has an answer.
+    // Timed expiry and proctoring termination still submit the saved work.
+    if (!reason && (!questions.length || questions.some((question) => !answers[question.id]))) {
+      setMessage("Answer every question before submitting the assessment.");
+      return;
+    }
     hasSubmittedRef.current = true;
     setIsSubmitting(true);
 
@@ -329,11 +337,21 @@ export default function Assessment() {
       setIsSubmitting(false);
       setMessage("Could not submit assessment. Please try again.");
     }
-  }, [answers, driveId, isDemoMode, stopCamera]);
+  }, [answers, driveId, questions, stopCamera]);
 
   const handleAutoSubmit = useCallback(() => {
     return submitNow("Time limit reached");
   }, [submitNow]);
+
+  const resumeFullscreen = async () => {
+    try {
+      await document.documentElement.requestFullscreen();
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      setMessage("");
+    } catch {
+      setMessage("Fullscreen is blocked. Use the browser’s site settings to allow it, then try again.");
+    }
+  };
 
   // ── Start exam ───────────────────────────────────────────────────────────────
   const handleStartExam = async () => {
@@ -350,9 +368,20 @@ export default function Assessment() {
 
       // Enter fullscreen
       if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen().catch(() => undefined);
+        try {
+          await document.documentElement.requestFullscreen();
+        } catch {
+          setMessage("Fullscreen permission is required to start. Please allow fullscreen and try again.");
+          stopCamera();
+          return;
+        }
       }
-      setIsFullscreen(true);
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      if (!document.fullscreenElement) {
+        setMessage("Fullscreen could not be enabled. Please try again from this browser window.");
+        stopCamera();
+        return;
+      }
 
       // Start on backend
       const startResponse = await startAssessmentForDrive(driveId);
@@ -550,8 +579,9 @@ export default function Assessment() {
           <button
             type="button"
             onClick={() => setShowSubmitConfirm(true)}
-            disabled={isSubmitting}
-            className="h-9 rounded-xl bg-sky-500 px-4 text-sm font-extrabold text-white transition hover:bg-sky-400 disabled:opacity-60"
+            disabled={isSubmitting || questions.length === 0 || answeredCount !== questions.length}
+            title={answeredCount !== questions.length ? "Answer every question before submitting" : "Submit assessment"}
+            className="h-9 cursor-pointer rounded-xl bg-sky-500 px-4 text-sm font-extrabold text-white transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting ? "Submitting..." : "Submit"}
           </button>
@@ -617,16 +647,16 @@ export default function Assessment() {
                       ? "bg-sky-500 text-white ring-2 ring-sky-400/50"
                       : answers[q.id]
                         ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-                        : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                        : "border border-slate-600 bg-slate-700 text-slate-100 hover:bg-slate-600"
                   }`}
                 >
                   {idx + 1}
                 </button>
               ))}
             </div>
-            <div className="mt-3 flex flex-col gap-1.5 text-xs text-slate-400">
+              <div className="mt-3 flex flex-col gap-1.5 text-xs text-slate-300">
               <div className="flex items-center gap-2"><span className="inline-block h-3 w-3 rounded-sm bg-emerald-500/20 border border-emerald-500/40" /> Answered</div>
-              <div className="flex items-center gap-2"><span className="inline-block h-3 w-3 rounded-sm bg-slate-800" /> Not answered</div>
+              <div className="flex items-center gap-2"><span className="inline-block h-3 w-3 rounded-sm border border-slate-500 bg-slate-700" /> Not answered</div>
               <div className="flex items-center gap-2"><span className="inline-block h-3 w-3 rounded-sm bg-sky-500" /> Current</div>
             </div>
           </div>
@@ -735,7 +765,7 @@ export default function Assessment() {
               )}
 
               {/* Navigation */}
-              <div className="mt-8 flex items-center justify-between gap-3">
+            <div className="mt-8 flex items-center justify-between gap-3">
                 <button
                   type="button"
                   disabled={currentIndex === 0}
@@ -749,11 +779,11 @@ export default function Assessment() {
                 {currentIndex === questions.length - 1 ? (
                   <button
                     type="button"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || answeredCount !== questions.length}
                     onClick={() => setShowSubmitConfirm(true)}
-                    className="inline-flex h-11 items-center gap-2 rounded-xl bg-sky-500 px-6 text-sm font-extrabold text-white transition hover:bg-sky-400 disabled:opacity-60"
+                    className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-sky-500 px-6 text-sm font-extrabold text-white transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {isSubmitting ? "Submitting..." : "Submit Assessment"}
+                    {isSubmitting ? "Submitting..." : answeredCount === questions.length ? "Submit Assessment" : `Answer all ${questions.length} questions`}
                   </button>
                 ) : (
                   <button
@@ -779,7 +809,7 @@ export default function Assessment() {
                       className={`h-9 w-9 rounded-lg text-xs font-extrabold transition ${
                         idx === currentIndex ? "bg-sky-500 text-white" :
                         answers[q.id] ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40" :
-                        "bg-slate-800 text-slate-400"
+                        "border border-slate-600 bg-slate-700 text-slate-100"
                       }`}
                     >
                       {idx + 1}
@@ -817,13 +847,26 @@ export default function Assessment() {
               </button>
               <button
                 type="button"
-                disabled={isSubmitting}
+                disabled={isSubmitting || answeredCount !== questions.length}
                 onClick={() => { setShowSubmitConfirm(false); void submitNow(); }}
-                className="flex-1 h-11 rounded-xl bg-sky-500 text-sm font-extrabold text-white transition hover:bg-sky-400 disabled:opacity-60"
+                className="flex-1 h-11 cursor-pointer rounded-xl bg-sky-500 text-sm font-extrabold text-white transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isSubmitting ? "Submitting..." : "Yes, Submit"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {hasStartedExam && !isFullscreen && !completionMessage && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/95 px-5 text-center text-white backdrop-blur-xl">
+          <div className="max-w-md rounded-3xl border border-sky-400/20 bg-slate-900 p-8 shadow-2xl">
+            <ShieldCheck className="mx-auto h-10 w-10 text-sky-400" />
+            <h2 className="mt-4 text-2xl font-extrabold">Assessment paused</h2>
+            <p className="mt-3 text-sm leading-6 text-slate-300">Return to fullscreen to continue. Your current question and answers will stay saved.</p>
+            {message && <p role="alert" className="mt-4 text-sm font-semibold text-rose-300">{message}</p>}
+            <button type="button" onClick={() => void resumeFullscreen()} className="mt-6 inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-500 px-5 text-sm font-extrabold text-white hover:bg-sky-400">
+              <ShieldCheck className="h-4 w-4" /> Return to fullscreen
+            </button>
           </div>
         </div>
       )}

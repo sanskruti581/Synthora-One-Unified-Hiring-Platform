@@ -40,7 +40,7 @@ export default function Features() {
           transition={{ duration: 0.6 }}
           className="mx-auto max-w-3xl text-center"
         >
-          <p className="text-sm font-extrabold uppercase tracking-[.18em] text-synthora-blue">Features</p>
+          <p className="text-base font-extrabold uppercase tracking-[.18em] text-synthora-blue sm:text-lg">Features</p>
           <h2 className="mt-4 text-balance text-4xl font-black leading-[1.08] tracking-normal text-synthora-text sm:text-5xl lg:text-[56px]">
             Built for faster decisions and stronger hiring signals.
           </h2>

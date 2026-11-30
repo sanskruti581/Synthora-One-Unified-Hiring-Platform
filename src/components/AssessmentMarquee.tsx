@@ -43,14 +43,14 @@ const marqueeItems = [...assessmentTypes, ...assessmentTypes];
 
 export default function AssessmentMarquee() {
   return (
-    <section className="w-full bg-synthora-surface py-8 text-synthora-text">
+    <section id="assessment-types" className="w-full bg-sky-50/80 py-8 text-synthora-text">
       <div className="mx-auto max-w-7xl px-6">
-        <p className="mb-6 text-center text-xs font-semibold uppercase tracking-[0.22em] text-synthora-muted">
+        <h2 className="mb-6 text-center text-lg font-bold uppercase tracking-[0.18em] text-synthora-text sm:text-xl">
           Supported Assessment Types
-        </p>
+        </h2>
 
         <div className="relative overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_12%,black_88%,transparent)]">
-          <div className="flex w-max animate-marquee gap-4 will-change-transform hover:[animation-play-state:paused]">
+          <div className="flex w-max animate-marquee gap-4 will-change-transform">
             {marqueeItems.map(({ label, icon: Icon, accent, glow }, index) => (
               <div
                 key={`${label}-${index}`}
