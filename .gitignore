@@ -8,3 +8,9 @@ dist/
 
 *.tsbuildinfo
 node_modules/.tmp/
+
+# Playwright artifacts and authentication state
+playwright-report/
+test-results/
+reports/test-results/
+.auth/

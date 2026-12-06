@@ -76,3 +76,18 @@ It helps by:
 The vision of Synthora.AI is to create a unified hiring platform where AI does the repetitive evaluation work while humans stay focused on final judgment, team fit, and strategic hiring decisions.
 
 By combining automation, structured interviews, analytics, and reporting, Synthora.AI aims to make recruitment faster, smarter, and more reliable for modern hiring teams.
+
+## Browser automation
+
+The Playwright suite covers the deployed app's public home, login, and company-registration flows in Chromium, Firefox, and WebKit. Authenticated dashboard checks are opt-in and use an existing company account; they inspect existing data and do not create or modify hiring drives.
+
+```powershell
+npm install
+npx playwright install
+npx playwright test
+npx playwright show-report
+```
+
+By default, tests run against the production deployment. Set `PLAYWRIGHT_BASE_URL` to test another environment. To enable authenticated dashboard tests, set `E2E_EMAIL` and `E2E_PASSWORD` in the shell before running the suite. The setup logs in once and saves browser storage state under `.auth/`, which is excluded from version control.
+
+Failed runs retain screenshots, videos, and traces under `reports/test-results/`. The HTML report is generated in `playwright-report/`.
