@@ -34,7 +34,7 @@ export default function ProctoringConsentDialog({ open, onAccept, onDecline }: P
         </ul>
         <p className="mt-4 flex items-start gap-2 rounded-xl bg-sky-50 p-3 text-xs leading-5 text-sky-900 dark:bg-sky-500/10 dark:text-sky-100">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-          Face visibility, additional faces, lighting, head direction, browser focus, and clipboard activity may be logged for human review.
+          Face visibility, additional faces, lighting, head direction, phone/person detections, browser focus, and clipboard activity may be logged for human review. Detector results can be wrong and require human review.
         </p>
         <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <button type="button" onClick={onDecline} className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:text-slate-200 dark:hover:bg-white/5">

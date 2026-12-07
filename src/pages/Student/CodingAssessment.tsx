@@ -313,6 +313,7 @@ export default function CodingAssessment() {
   // Integrity events are recorded for recruiter review only.
   const {
     violationCount,
+    isConnected: isProctoringConnected,
     warningMessage: proctoringWarning,
     violations: proctoringViolations,
     recordViolation,
@@ -406,7 +407,7 @@ export default function CodingAssessment() {
     return () => window.clearTimeout(timeout);
   }, [hasStartedExam, proctorReady]);
 
-  const { faceStatus, warning: faceWarning } = useFaceDetection({
+  const { faceStatus, warning: faceWarning, isDetectionReady } = useFaceDetection({
     stream: cameraStream,
     isEnabled: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
     onFlag: (eventType, metadata) => {
@@ -946,6 +947,8 @@ export default function CodingAssessment() {
       <div className="shrink-0 bg-white dark:bg-slate-900 px-4 py-2 border-b border-slate-200 dark:border-white/10 z-10">
         <ProctoringGuard
           isActive={hasStartedExam && proctorReady}
+          isAnalysisActive={hasStartedExam && isProctorArmed && isDetectionReady}
+          isConnected={isProctoringConnected}
           isMicReady={isMicReady}
           isCameraReady={isCameraReady}
           hasPermissionError={hasPermissionError}

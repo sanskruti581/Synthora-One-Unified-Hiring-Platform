@@ -67,6 +67,7 @@ export interface ProctoringConfig {
   candidateMissingTime: number;
   brightnessThreshold: number;
   phoneConfidence: number;
+  personConfidence: number;
   multipleFaceThreshold: number;
   detectionIntervalMs: number;
   snapshotRetentionDays: number;

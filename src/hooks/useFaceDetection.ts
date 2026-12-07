@@ -9,6 +9,15 @@ interface UseFaceDetectionOptions {
   onFlag?: (eventType: string, metadata?: Record<string, unknown>) => void;
 }
 
+interface ObjectDetectionWorkerResponse {
+  type: "ready" | "error" | "result";
+  message?: string;
+  personCount?: number;
+  personConfidence?: number | null;
+  phoneDetected?: boolean;
+  phoneConfidence?: number | null;
+}
+
 interface FaceDetectionResult {
   faceCount: number;
   isFacePresent: boolean;
@@ -32,11 +41,13 @@ const DEFAULT_CONFIG: ProctoringConfig = {
   candidateMissingTime: 5000,
   brightnessThreshold: 35,
   phoneConfidence: 0.65,
+  personConfidence: 0.5,
   multipleFaceThreshold: 1,
   detectionIntervalMs: 1500,
   snapshotRetentionDays: 90,
   eventRetentionDays: 365,
 };
+const YOLOX_INPUT_SIZE = 416;
 
 function averageBrightness(video: HTMLVideoElement, canvas: HTMLCanvasElement, context: CanvasRenderingContext2D) {
   canvas.width = 32;
@@ -58,8 +69,11 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
     headDirection: "CENTER",
     isBodyPresent: false,
   });
-  const [warning, setWarning] = useState<string | null>(null);
+  const [faceWarning, setFaceWarning] = useState<string | null>(null);
+  const [objectWarning, setObjectWarning] = useState<string | null>(null);
+  const [cameraWarning, setCameraWarning] = useState<string | null>(null);
   const [violationCount, setViolationCount] = useState(0);
+  const [isDetectionReady, setIsDetectionReady] = useState(false);
   const onFlagRef = useRef(onFlag);
   onFlagRef.current = onFlag;
 
@@ -72,13 +86,19 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
         headDirection: "CENTER",
         isBodyPresent: false,
       });
-      setWarning(null);
+      setFaceWarning(null);
+      setObjectWarning(null);
+      setCameraWarning(null);
+      setIsDetectionReady(false);
       return;
     }
 
+    setIsDetectionReady(false);
     let active = true;
     let workerReady = false;
-    let processingFrame = false;
+    let objectWorkerReady = false;
+    let processingFaceFrame = false;
+    let processingObjectFrame = false;
     let interval: number | null = null;
     let faceMissingSince: number | null = null;
     let lookingAwaySince: number | null = null;
@@ -89,7 +109,10 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
     let lookingAwayReported = false;
     let bodyMissingReported = false;
     let multipleFaceReported = false;
+    let additionalPersonSince: number | null = null;
     let additionalPersonReported = false;
+    let phoneDetectedSince: number | null = null;
+    let phoneReported = false;
     let lowLightReported = false;
     let cameraBlockedReported = false;
     let config = DEFAULT_CONFIG;
@@ -100,8 +123,13 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
     video.playsInline = true;
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
+    const objectCanvas = document.createElement("canvas");
+    objectCanvas.width = YOLOX_INPUT_SIZE;
+    objectCanvas.height = YOLOX_INPUT_SIZE;
+    const objectContext = objectCanvas.getContext("2d", { willReadFrequently: true });
 
     const worker = new Worker(new URL("../workers/proctoring.worker.ts", import.meta.url), { type: "module" });
+    const objectWorker = new Worker(new URL("../workers/yoloxObjectDetection.worker.ts", import.meta.url), { type: "module" });
     const reportFlag = (eventType: string, metadata: Record<string, unknown> = {}) => {
       setViolationCount((count) => count + 1);
       onFlagRef.current?.(eventType, { ...metadata, timestamp: new Date().toISOString() });
@@ -133,8 +161,19 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
           lowLightReported = false;
         }
       } catch (error) {
-        setWarning(error instanceof Error ? `Camera frame analysis failed: ${error.message}` : "Camera frame analysis failed.");
+        setCameraWarning(error instanceof Error ? `Camera frame analysis failed: ${error.message}` : "Camera frame analysis failed.");
       }
+    };
+
+    const captureObjectFrame = () => {
+      if (!objectContext || !video.videoWidth || !video.videoHeight) return null;
+      const scale = Math.min(YOLOX_INPUT_SIZE / video.videoWidth, YOLOX_INPUT_SIZE / video.videoHeight);
+      const width = Math.max(1, Math.floor(video.videoWidth * scale));
+      const height = Math.max(1, Math.floor(video.videoHeight * scale));
+      objectContext.fillStyle = "rgb(114, 114, 114)";
+      objectContext.fillRect(0, 0, YOLOX_INPUT_SIZE, YOLOX_INPUT_SIZE);
+      objectContext.drawImage(video, 0, 0, width, height);
+      return objectContext.getImageData(0, 0, YOLOX_INPUT_SIZE, YOLOX_INPUT_SIZE).data;
     };
 
     worker.onmessage = (message: MessageEvent<WorkerResponse>) => {
@@ -142,16 +181,18 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
       const observation = message.data;
       if (observation.type === "ready") {
         workerReady = true;
-        setWarning(null);
+        setIsDetectionReady(objectWorkerReady);
+        setFaceWarning(null);
         return;
       }
       if (observation.type === "error") {
-        processingFrame = false;
+        processingFaceFrame = false;
         workerReady = false;
-        setWarning(`Camera analysis is unavailable: ${observation.message || "model error"}`);
+        setIsDetectionReady(false);
+        setFaceWarning(`Camera analysis is unavailable: ${observation.message || "model error"}`);
         return;
       }
-      processingFrame = false;
+      processingFaceFrame = false;
 
       const now = Date.now();
       const faceCount = observation.faceCount || 0;
@@ -179,13 +220,6 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
       } else if (faceCount <= config.multipleFaceThreshold) {
         multipleFaceReported = false;
       }
-      if (bodyCount > 1 && !additionalPersonReported) {
-        additionalPersonReported = true;
-        reportFlag("ADDITIONAL_PERSON", { personCount: bodyCount });
-      } else if (bodyCount <= 1) {
-        additionalPersonReported = false;
-      }
-
       if (headDirection !== "CENTER") {
         lookingAwaySince ??= now;
         if (!lookingAwayReported && now - lookingAwaySince >= config.lookingAwayTime) {
@@ -209,8 +243,64 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
       }
     };
     worker.onerror = (error) => {
-      processingFrame = false;
-      setWarning(`Camera analysis worker failed: ${error.message}`);
+      processingFaceFrame = false;
+      setIsDetectionReady(false);
+      setFaceWarning(`Camera analysis worker failed: ${error.message}`);
+    };
+
+    objectWorker.onmessage = (message: MessageEvent<ObjectDetectionWorkerResponse>) => {
+      if (!active) return;
+      const observation = message.data;
+      if (observation.type === "ready") {
+        objectWorkerReady = true;
+        setIsDetectionReady(workerReady);
+        return;
+      }
+      if (observation.type === "error") {
+        processingObjectFrame = false;
+        objectWorkerReady = false;
+        setIsDetectionReady(false);
+        setObjectWarning(`Phone/person detection is unavailable: ${observation.message || "model error"}`);
+        return;
+      }
+      processingObjectFrame = false;
+
+      const now = Date.now();
+      const personCount = observation.personCount || 0;
+      if (personCount > 1) {
+        additionalPersonSince ??= now;
+        if (!additionalPersonReported && now - additionalPersonSince >= config.detectionIntervalMs) {
+          additionalPersonReported = true;
+          reportFlag("ADDITIONAL_PERSON", {
+            personCount,
+            confidence: observation.personConfidence ?? undefined,
+            detector: "YOLOX-Nano",
+          });
+        }
+      } else {
+        additionalPersonSince = null;
+        additionalPersonReported = false;
+      }
+
+      if (observation.phoneDetected) {
+        phoneDetectedSince ??= now;
+        if (!phoneReported && now - phoneDetectedSince >= config.detectionIntervalMs) {
+          phoneReported = true;
+          reportFlag("PHONE_DETECTED", {
+            confidence: observation.phoneConfidence ?? undefined,
+            detector: "YOLOX-Nano",
+          });
+        }
+      } else {
+        phoneDetectedSince = null;
+        phoneReported = false;
+      }
+    };
+    objectWorker.onerror = (error) => {
+      processingObjectFrame = false;
+      objectWorkerReady = false;
+      setIsDetectionReady(false);
+      setObjectWarning(`Phone/person detection worker failed: ${error.message}`);
     };
 
     const initialize = async () => {
@@ -222,22 +312,51 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
       }
       if (!active) return;
       worker.postMessage({ type: "initialize", minFaceConfidence: 0.5 });
+      objectWorker.postMessage({
+        type: "initialize",
+        phoneConfidence: config.phoneConfidence,
+        personConfidence: config.personConfidence,
+      });
       try {
         await video.play();
       } catch (error) {
-        setWarning(error instanceof Error ? `Camera preview failed: ${error.message}` : "Camera preview failed.");
+        setCameraWarning(error instanceof Error ? `Camera preview failed: ${error.message}` : "Camera preview failed.");
       }
       interval = window.setInterval(async () => {
-        if (!active || !workerReady || processingFrame || video.readyState < 2 || !video.videoWidth) return;
+        if (!active || video.readyState < 2 || !video.videoWidth) return;
         const now = Date.now();
         inspectBrightness(now);
-        processingFrame = true;
-        try {
-          const bitmap = await createImageBitmap(video);
-          worker.postMessage({ type: "frame", bitmap, timestamp: now }, [bitmap]);
-        } catch (error) {
-          processingFrame = false;
-          setWarning(error instanceof Error ? `Camera frame could not be analyzed: ${error.message}` : "Camera frame could not be analyzed.");
+        if (workerReady && !processingFaceFrame) {
+          processingFaceFrame = true;
+          try {
+            const bitmap = await createImageBitmap(video);
+            if (!active) {
+              bitmap.close();
+            } else {
+              worker.postMessage({ type: "frame", bitmap, timestamp: now }, [bitmap]);
+            }
+          } catch (error) {
+            processingFaceFrame = false;
+            setCameraWarning(error instanceof Error ? `Camera frame could not be analyzed: ${error.message}` : "Camera frame could not be analyzed.");
+          }
+        }
+        if (objectWorkerReady && !processingObjectFrame) {
+          processingObjectFrame = true;
+          try {
+            const pixels = captureObjectFrame();
+            if (!pixels) {
+              processingObjectFrame = false;
+              return;
+            }
+            if (!active) {
+              processingObjectFrame = false;
+            } else {
+              objectWorker.postMessage({ type: "frame", pixels: pixels.buffer }, [pixels.buffer]);
+            }
+          } catch (error) {
+            processingObjectFrame = false;
+            setCameraWarning(error instanceof Error ? `Object detection frame could not be analyzed: ${error.message}` : "Object detection frame could not be analyzed.");
+          }
         }
       }, config.detectionIntervalMs);
     };
@@ -248,10 +367,12 @@ export function useFaceDetection({ stream, isEnabled, onFlag }: UseFaceDetection
       active = false;
       if (interval !== null) window.clearInterval(interval);
       worker.terminate();
+      objectWorker.terminate();
       video.pause();
       video.srcObject = null;
     };
   }, [isEnabled, stream]);
 
-  return { faceStatus, warning, violationCount };
+  const warning = [faceWarning, objectWarning, cameraWarning].filter(Boolean).join(" ") || null;
+  return { faceStatus, warning, violationCount, isDetectionReady };
 }

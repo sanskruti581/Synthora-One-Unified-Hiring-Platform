@@ -250,6 +250,7 @@ export default function Assessment() {
 
   const {
     violationCount: aptViolationCount,
+    isConnected: isProctoringConnected,
     warningMessage: proctorWarning,
     violations: proctoringViolations,
     recordViolation,
@@ -260,7 +261,7 @@ export default function Assessment() {
     stream: cameraStream,
   });
 
-  const { warning: faceWarning } = useFaceDetection({
+  const { warning: faceWarning, isDetectionReady } = useFaceDetection({
     stream: cameraStream,
     isEnabled: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
     onFlag: (eventType, metadata) => {
@@ -644,6 +645,12 @@ export default function Assessment() {
               {cameraStatus === "active" ? "Camera Active" :
                cameraStatus === "denied" ? "Camera Denied" :
                cameraStatus === "unavailable" ? "Camera Unavailable" : "Camera Off"}
+            </p>
+            <p className="flex items-center justify-between gap-2 border-t border-slate-700 px-3 py-2 text-[10px] font-semibold text-slate-300">
+              <span>{hasStartedExam && isProctorArmed && isDetectionReady ? "Live analysis active · video not recorded" : "Camera analysis starting or unavailable"}</span>
+              <span className={isProctoringConnected ? "text-emerald-400" : "text-amber-300"}>
+                {isProctoringConnected ? "Event connection online" : "Event connection unavailable"}
+              </span>
             </p>
           </div>
 

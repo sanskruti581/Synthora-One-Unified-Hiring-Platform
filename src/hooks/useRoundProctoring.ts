@@ -68,6 +68,7 @@ async function captureSnapshot(stream: MediaStream) {
 
 export function useRoundProctoring({ round, isActive, isDemoMode = false, stream = null }: UseRoundProctoringOptions) {
   const [violationCount, setViolationCount] = useState(0);
+  const [isConnected, setIsConnected] = useState(false);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
   const [violations, setViolations] = useState<ProctoringLogItem[]>([]);
   const lastRecordedAtRef = useRef<Map<string, number>>(new Map());
@@ -78,6 +79,7 @@ export function useRoundProctoring({ round, isActive, isDemoMode = false, stream
     getRoundProctoringStatus(round)
       .then(({ data }) => {
         if (!mounted) return;
+        setIsConnected(true);
         setViolationCount(data.eventCount);
         setViolations(data.recentEvents.map((event, index) => ({
           id: index + 1,
@@ -89,6 +91,7 @@ export function useRoundProctoring({ round, isActive, isDemoMode = false, stream
       })
       .catch((error: unknown) => {
         if (mounted) {
+          setIsConnected(false);
           setWarningMessage("Proctoring history could not be loaded. Integrity flags will be sent when the connection is restored.");
         }
         console.error("[proctoring] Failed to load round status:", error);
@@ -142,6 +145,7 @@ export function useRoundProctoring({ round, isActive, isDemoMode = false, stream
 
       try {
         const { data } = await logProctoringEvent(payload);
+        setIsConnected(true);
         if (data.deduplicated) return;
         setViolationCount((count) => count + 1);
         setWarningMessage("Integrity flag recorded for recruiter review. It does not affect your assessment result.");
@@ -150,6 +154,7 @@ export function useRoundProctoring({ round, isActive, isDemoMode = false, stream
           ...previous,
         ]);
       } catch (error) {
+        setIsConnected(false);
         setWarningMessage("An integrity flag could not be saved because of a connection issue. Your assessment can continue.");
         console.error("[proctoring] Failed to record integrity flag:", error);
       }
@@ -175,6 +180,7 @@ export function useRoundProctoring({ round, isActive, isDemoMode = false, stream
 
   return {
     violationCount,
+    isConnected,
     warningMessage,
     violations,
     isTerminated: false,

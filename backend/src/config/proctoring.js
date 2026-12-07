@@ -10,6 +10,7 @@ export function getProctoringConfig() {
     candidateMissingTime: numericSetting("PROCTORING_CANDIDATE_MISSING_MS", 5000, 1000),
     brightnessThreshold: numericSetting("PROCTORING_BRIGHTNESS_THRESHOLD", 35, 1, 255),
     phoneConfidence: numericSetting("PROCTORING_PHONE_CONFIDENCE", 0.65, 0.1, 1),
+    personConfidence: numericSetting("PROCTORING_PERSON_CONFIDENCE", 0.5, 0.1, 1),
     multipleFaceThreshold: numericSetting("PROCTORING_MULTIPLE_FACE_THRESHOLD", 1, 1, 4),
     detectionIntervalMs: numericSetting("PROCTORING_DETECTION_INTERVAL_MS", 1500, 500, 10000),
     snapshotRetentionDays: numericSetting("PROCTORING_SNAPSHOT_RETENTION_DAYS", 90, 1, 365),

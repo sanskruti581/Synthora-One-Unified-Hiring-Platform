@@ -232,6 +232,7 @@ export default function TechnicalOralRound() {
   // Integrity events are recorded for recruiter review only.
   const {
     violationCount,
+    isConnected: isProctoringConnected,
     warningMessage: proctorWarning,
     recordViolation,
   } = useRoundProctoring({
@@ -241,7 +242,7 @@ export default function TechnicalOralRound() {
     stream: cameraStream,
   });
 
-  const { warning: faceWarning } = useFaceDetection({
+  const { warning: faceWarning, isDetectionReady } = useFaceDetection({
     stream: cameraStream,
     isEnabled: !isFinished && isFullscreen && isProctorArmed,
     onFlag: (eventType, metadata) => {
@@ -476,9 +477,13 @@ export default function TechnicalOralRound() {
                 <Camera className="h-4 w-4 text-sky-500" />
                 Live Proctoring Feed
               </span>
-              <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-bold text-emerald-500">
-                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                Monitoring
+              <span className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                isDetectionReady && isFullscreen && isProctorArmed
+                  ? "bg-emerald-500/10 text-emerald-500"
+                  : "bg-slate-500/10 text-slate-500"
+              }`}>
+                <span className={`h-2 w-2 rounded-full ${isDetectionReady && isFullscreen && isProctorArmed ? "animate-pulse bg-emerald-500" : "bg-slate-500"}`} />
+                {isDetectionReady && isFullscreen && isProctorArmed ? "Live analysis · no video recording" : "Analysis starting or unavailable"}
               </span>
             </div>
 
@@ -505,6 +510,10 @@ export default function TechnicalOralRound() {
                 )}
               </div>
             </div>
+
+            <p className="mt-2 text-right text-[11px] font-semibold text-slate-400">
+              Event connection: <span className={isProctoringConnected ? "text-emerald-500" : "text-amber-500"}>{isProctoringConnected ? "online" : "unavailable"}</span>
+            </p>
 
             {combinedProctorWarning ? (
               <div role="status" className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-2.5 text-xs font-semibold text-amber-500">

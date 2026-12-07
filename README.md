@@ -51,14 +51,16 @@ Because hiring involves sensitive candidate information, the project emphasizes 
 
 Assessment rounds can request camera/microphone permission after the candidate accepts the consent notice. During an active round, camera frames are analyzed locally in a throttled Web Worker using MediaPipe face and pose tasks. The browser records visibility, focus, fullscreen, and clipboard events. Flags and optional still snapshots are submitted to the backend for recruiter review; they never terminate an assessment, change a candidate's status, or make hiring decisions.
 
-The current detectors provide heuristic observations (face visibility/count, approximate head direction, pose count, brightness, and near-black frames). They are not proof of misconduct and may produce false positives. **Phone detection using YOLO and reliable face-covering classification are not implemented**; the API accepts those event types for compatibility, but the client does not generate them automatically. `PROCTORING_PHONE_CONFIDENCE` is reserved until a compatible, licensed model is configured. Do not treat the absence of a flag as evidence that no behavior occurred.
+The current detectors provide heuristic observations (face visibility/count, approximate head direction, pose presence, brightness, near-black frames, and YOLOX-Nano person/cell-phone detections). They are not proof of misconduct and may produce false positives. A missing face is recorded as `FACE_NOT_VISIBLE`; **the system does not claim that a face is covered**, because the available detectors cannot reliably distinguish face covering from turning away or leaving the frame. Do not treat the absence of a flag as evidence that no behavior occurred.
+
+The Apache-2.0 YOLOX-Nano ONNX model is self-hosted at `public/models/yolox_nano.onnx`; its source, checksum, and license are documented in [public/models/README.md](./public/models/README.md). ONNX Runtime Web and object detection execute in a dedicated Web Worker. `PROCTORING_PHONE_CONFIDENCE` and `PROCTORING_PERSON_CONFIDENCE` set the phone/person confidence thresholds. Results are debounced and are still only recruiter-review flags. The UI shows whether both local detectors are ready, whether event reporting is connected, and that video is analyzed locally rather than continuously recorded.
 
 #### Proctoring architecture
 
 ```mermaid
 flowchart LR
-  Candidate[Candidate assessment page] -->|consent + camera stream| Worker[Local MediaPipe Web Worker]
-  Worker -->|heuristic observations| Browser[Thresholds and browser event monitors]
+  Candidate[Candidate assessment page] -->|consent + camera frames| Worker[Local MediaPipe and YOLOX Web Workers]
+  Worker -->|face, pose, phone, person observations| Browser[Thresholds and browser event monitors]
   Browser -->|integrity flags + high-severity stills| API[Express proctoring API]
   API --> Events[(MongoDB ProctoringEvent)]
   API --> Snapshots[(Private GridFS proctoring_snapshots)]
@@ -77,7 +79,7 @@ sequenceDiagram
   participant R as Recruiter
   C->>C: Show consent before requesting camera
   C->>W: Transfer throttled frame for local analysis
-  W-->>C: Return face, pose, and direction observations
+  W-->>C: Return face, pose, person, and phone observations
   C->>A: POST /api/proctoring/event (flag; high severity may include still)
   A->>D: Save review event and optional private snapshot
   A-->>C: Confirm event logged; assessment continues
@@ -95,7 +97,7 @@ sequenceDiagram
 - `GET /api/proctoring/snapshot/:eventId` — private snapshot access for an authorized company.
 - `PATCH /api/proctoring/review` — recruiter marks a flag reviewed/dismissed and stores notes.
 - Snapshot stills are stored in MongoDB GridFS bucket `proctoring_snapshots` and expire after 90 days by default. Event/review metadata expires after one year. A cleanup job removes expired snapshots every six hours; MongoDB TTL indexes remove expired events.
-- Set thresholds in `backend/.env`: `PROCTORING_FACE_MISSING_MS`, `PROCTORING_LOOKING_AWAY_MS`, `PROCTORING_CANDIDATE_MISSING_MS`, `PROCTORING_BRIGHTNESS_THRESHOLD`, `PROCTORING_MULTIPLE_FACE_THRESHOLD`, `PROCTORING_DETECTION_INTERVAL_MS`, and `PROCTORING_SNAPSHOT_RETENTION_DAYS`. `PROCTORING_PHONE_CONFIDENCE` is currently reserved because phone detection is not enabled.
+- Set thresholds in `backend/.env`: `PROCTORING_FACE_MISSING_MS`, `PROCTORING_LOOKING_AWAY_MS`, `PROCTORING_CANDIDATE_MISSING_MS`, `PROCTORING_BRIGHTNESS_THRESHOLD`, `PROCTORING_MULTIPLE_FACE_THRESHOLD`, `PROCTORING_PHONE_CONFIDENCE`, `PROCTORING_PERSON_CONFIDENCE`, `PROCTORING_DETECTION_INTERVAL_MS`, and `PROCTORING_SNAPSHOT_RETENTION_DAYS`.
 
 #### Enable proctoring storage
 
@@ -105,17 +107,18 @@ Configure `MONGO_URI`, then run once from the `backend` directory before deployi
 npm run migrate:proctoring
 ```
 
-The migration backfills review/retention fields for existing records and creates the model indexes. Camera frames are not continuously uploaded or recorded; only still images attached to high-severity flags are sent to GridFS.
+The migration backfills review/retention fields for existing records and creates the model indexes. Camera frames are not continuously uploaded or recorded; only still images attached to high-severity flags are sent to GridFS. The browser may download the self-hosted YOLOX model and ONNX Runtime WASM assets from the application deployment.
 
 #### Proctoring validation checklist
 
 - Verify consent is shown before any camera permission request in each assessment round.
 - Verify accepted consent starts the preview and declining consent prevents assessment start.
-- Exercise face missing/count, approximate look-away, candidate missing, low-light, near-black, tab/window/fullscreen, and clipboard events; confirm events only add recruiter-review records.
+- Exercise face missing/count, approximate look-away, candidate missing, low-light, near-black, YOLOX phone/person detections, tab/window/fullscreen, and clipboard events; confirm events only add recruiter-review records.
 - Confirm high-severity flags attach a still snapshot, and that snapshots are private, company-scoped, and removed after expiry.
 - Confirm recruiters can load assessment/candidate timelines, add notes, mark reviewed/dismissed, and cannot access another company's events.
 - Confirm a flag does not submit, terminate, disqualify, or change the candidate's assessment result.
-- Phone and face-covering detection require future model-backed implementation and are not covered by the current detector.
+- Face covering is intentionally not inferred. A dedicated, validated face-occlusion model would be required before adding a `FACE_COVERED` flag.
+- Run the YOLOX model smoke test against the local Vite server with `PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 npx playwright test tests/proctoring/yolox-model.spec.js`.
 
 ## How Synthora.AI Helps
 
