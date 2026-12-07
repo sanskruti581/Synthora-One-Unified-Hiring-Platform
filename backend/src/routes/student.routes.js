@@ -306,10 +306,10 @@ function toOralSessionResponse(interview, extra = {}) {
   };
 }
 
-async function completeOralInterview({ interview, studentId, terminationReason = "" }) {
+async function completeOralInterview({ interview, studentId }) {
   const evaluatedTurns = interview.questions.filter((question) => question.score !== null && question.score !== undefined);
 
-  if (!terminationReason && evaluatedTurns.length < interview.maxQuestions) {
+  if (evaluatedTurns.length < interview.maxQuestions) {
     const error = new Error("Interview cannot be finished until all oral questions are evaluated.");
     error.statusCode = 400;
     throw error;
@@ -330,15 +330,13 @@ async function completeOralInterview({ interview, studentId, terminationReason =
     turns: interview.questions,
   });
 
-  interview.status = terminationReason ? "Terminated" : "Completed";
+  interview.status = "Completed";
   interview.completedAt = new Date();
   interview.overallScore = Math.min(Math.max(Number(summary.overallScore) || 0, 0), 100);
-  interview.overallFeedback = terminationReason
-    ? `${terminationReason} ${summary.overallFeedback}`
-    : summary.overallFeedback;
+  interview.overallFeedback = summary.overallFeedback;
   interview.strengths = summary.strengths || [];
   interview.areasForImprovement = summary.areasForImprovement || [];
-  interview.terminationReason = terminationReason || "";
+  interview.terminationReason = "";
   interview.technicalAccuracyAvg = summary.technicalAccuracyAvg;
   interview.conceptualKnowledgeAvg = summary.conceptualKnowledgeAvg;
   interview.communicationSkillAvg = summary.communicationSkillAvg;
@@ -349,7 +347,7 @@ async function completeOralInterview({ interview, studentId, terminationReason =
   const oralMaxScore = Number(drive.roundDefinitions?.find((round) => normalizeRoundName(round.name) === "Technical Oral")?.maxMarks || 100);
   const oralCutoff = drive.technicalOralCutoff ?? 60;
   const oralScore = Math.round((interview.overallScore / 100) * oralMaxScore * 100) / 100;
-  const isOralPassed = !terminationReason && oralScore >= oralCutoff;
+  const isOralPassed = oralScore >= oralCutoff;
   const completedAt = new Date();
 
   student.technicalOralScore = oralScore;
@@ -365,11 +363,6 @@ async function completeOralInterview({ interview, studentId, terminationReason =
     maxScore: oralMaxScore,
     completedAt,
   });
-
-  if (terminationReason && !student.disqualifiedRounds.map(normalizeRoundName).includes("Technical Oral")) {
-    student.disqualifiedRounds.push("Technical Oral");
-    student.disqualificationReason = terminationReason;
-  }
 
   const nextRound = isOralPassed ? getNextRound(drive, "Technical Oral") : null;
   student.currentRound = "Technical Oral";
@@ -1807,12 +1800,7 @@ router.post("/oral/:sessionId/finish", requireStudent, async (req, res) => {
       }));
     }
 
-    const { terminationReason = "" } = req.body || {};
-    await completeOralInterview({
-      interview,
-      studentId: req.studentId,
-      terminationReason,
-    });
+    await completeOralInterview({ interview, studentId: req.studentId });
 
     return res.json(toOralSessionResponse(interview, {
       message: "Your assessment has been submitted successfully. Your responses are under review. Please check your registered email for updates regarding the next round.",
@@ -1846,7 +1834,7 @@ function toHRSessionResponse(interview, extra = {}) {
   };
 }
 
-async function completeHRInterview({ interview, studentId, terminationReason = "" }) {
+async function completeHRInterview({ interview, studentId }) {
   const drive = await HiringDrive.findById(interview.driveId);
   const student = await Student.findById(studentId);
   if (!drive || !student) {
@@ -1856,7 +1844,7 @@ async function completeHRInterview({ interview, studentId, terminationReason = "
   }
 
   const answeredCount = countHRAnswered(interview);
-  if (!terminationReason && answeredCount < interview.maxQuestions) {
+  if (answeredCount < interview.maxQuestions) {
     const error = new Error(`All ${interview.maxQuestions} HR questions must be answered before finishing the HR interview.`);
     error.statusCode = 400;
     throw error;
@@ -1868,16 +1856,14 @@ async function completeHRInterview({ interview, studentId, terminationReason = "
   });
 
   const completedAt = new Date();
-  interview.status = terminationReason ? "Terminated" : "Completed";
+  interview.status = "Completed";
   interview.completedAt = completedAt;
   interview.overallScore = Math.min(Math.max(Number(summary.overallScore) || 0, 0), 100);
   interview.communicationAssessment = summary.communicationAssessment;
-  interview.overallFeedback = terminationReason
-    ? `${terminationReason} ${summary.overallFeedback}`
-    : summary.overallFeedback;
+  interview.overallFeedback = summary.overallFeedback;
   interview.strengths = summary.strengths || [];
   interview.areasForImprovement = summary.areasForImprovement || [];
-  interview.terminationReason = terminationReason || "";
+  interview.terminationReason = "";
   interview.relevanceAvg = summary.relevanceAvg;
   interview.communicationClarityAvg = summary.communicationClarityAvg;
   interview.confidenceAvg = summary.confidenceAvg;
@@ -1916,11 +1902,6 @@ async function completeHRInterview({ interview, studentId, terminationReason = "
       overallFeedback: interview.overallFeedback,
     },
   });
-
-  if (terminationReason && !student.disqualifiedRounds.map(normalizeRoundName).includes("HR")) {
-    student.disqualifiedRounds.push("HR");
-    student.disqualificationReason = terminationReason;
-  }
 
   student.currentRound = getNextRound(drive, "HR") || "HR";
   student.overallScore = calculateOverallScore(drive, student);
@@ -2138,12 +2119,7 @@ router.post("/hr/:sessionId/finish", requireStudent, async (req, res) => {
       return res.json(toHRSessionResponse(interview));
     }
 
-    const { terminationReason = "" } = req.body || {};
-    await completeHRInterview({
-      interview,
-      studentId: req.studentId,
-      terminationReason,
-    });
+    await completeHRInterview({ interview, studentId: req.studentId });
 
     return res.json(toHRSessionResponse(interview, {
       message: "Your assessment has been submitted successfully. Your responses are under review. Please check your registered email for updates regarding the next round.",

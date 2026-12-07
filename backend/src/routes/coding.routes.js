@@ -23,7 +23,6 @@ import {
 import { sendCandidateStatusEmail } from "../utils/mailer.js";
 
 const router = Router();
-const MAX_VIOLATIONS_ALLOWED = 2;
 
 function getCodingResult(student) {
   return (student.roundResults || []).find((r) => normalizeRoundName(r.roundName) === "Coding");
@@ -100,10 +99,6 @@ async function loadAuthorizedCodingContext(req, res, driveId) {
 
   const invitation = await Invitation.findOne({ student: student._id, drive: drive._id });
   const codingCompleted = student.codingStatus === "Completed" || getCodingResult(student)?.status === "Completed";
-  if (!codingCompleted && (student.disqualifiedRounds || []).map(normalizeRoundName).includes("Coding")) {
-    res.status(403).json({ error: "Your Coding Round was terminated due to proctoring policy violations." });
-    return null;
-  }
   if (!codingCompleted && (
     !invitation?.codingEmailSent ||
     !student.codingEmailSent ||
@@ -313,7 +308,7 @@ router.post("/save", requireStudent, async (req, res) => {
 // POST /api/coding/submit
 router.post("/submit", requireStudent, async (req, res) => {
   try {
-    const { driveId, solutions, autoSubmitted, terminationReason } = req.body;
+    const { driveId, solutions, autoSubmitted } = req.body;
     const context = await loadAuthorizedCodingContext(req, res, driveId);
     if (!context) return;
     const { student, drive, invitation } = context;
@@ -332,7 +327,7 @@ router.post("/submit", requireStudent, async (req, res) => {
       });
     }
 
-    // Allow a small 60s grace buffer only for automatic timer/violation submissions
+    // Allow a small 60s grace buffer for timer-triggered submissions.
     const graceMs = autoSubmitted ? 60000 : 0;
     if (hasCodingDeadlineExpired(student, drive, graceMs)) {
       student.codingStatus = "Expired";
@@ -423,9 +418,6 @@ router.post("/submit", requireStudent, async (req, res) => {
 
     totalScore = Math.round(totalScore * 100) / 100;
     const completedAt = new Date();
-    const codingViolationCount = Number(student.roundViolations?.get("Coding") || 0);
-    const disqualifiedForViolations = Boolean(terminationReason) || codingViolationCount > MAX_VIOLATIONS_ALLOWED;
-
     student.codingAnswers = storedCodingAnswers;
     student.codingScore = totalScore;
     student.codingStatus = "Completed";
@@ -441,11 +433,6 @@ router.post("/submit", requireStudent, async (req, res) => {
       submission: submissionDetails,
     });
 
-    if (disqualifiedForViolations && !student.disqualifiedRounds.includes("Coding")) {
-      student.disqualifiedRounds.push("Coding");
-      student.disqualificationReason = terminationReason || "Exceeded maximum allowed screen violations in Coding Round";
-    }
-
     const aptitudeScore = student.aptitudeScore ?? student.score;
     const aptitudeRound = (student.roundResults || []).find((r) => normalizeRoundName(r.roundName) === "Aptitude");
     const aptitudePercentage = typeof aptitudeScore === "number"
@@ -454,7 +441,7 @@ router.post("/submit", requireStudent, async (req, res) => {
     const isAptitudeQualified = typeof aptitudeScore === "number"
       ? (!drive.aptitudeCutoff || aptitudePercentage >= Number(drive.aptitudeCutoff))
       : true;
-    const isCodingQualified = !disqualifiedForViolations && (!drive.codingCutoff || totalScore >= Number(drive.codingCutoff));
+    const isCodingQualified = !drive.codingCutoff || totalScore >= Number(drive.codingCutoff);
     const isBothQualified = isAptitudeQualified && isCodingQualified;
 
     if (!isBothQualified) {
@@ -485,9 +472,7 @@ router.post("/submit", requireStudent, async (req, res) => {
           driveName: drive.driveName,
           jobRole: drive.jobRole,
           roundName: "Coding Round",
-          statusMessage: disqualifiedForViolations
-            ? "Your Coding Round was terminated under the assessment policies. The company will not be progressing your application to the next recruitment stage."
-            : "Thank you for completing the Coding Round. The company will not be progressing your application to the next recruitment stage.",
+          statusMessage: "Thank you for completing the Coding Round. The company will not be progressing your application to the next recruitment stage.",
         });
         student.notSelectedEmailStatus = mailResult.status;
         student.notSelectedEmailSent = true;
@@ -598,8 +583,6 @@ router.get("/assessment/:driveId", requireStudent, async (req, res) => {
         assessmentStatus: student.assessmentStatus,
         codingStatus: "Completed",
         isCompleted: true,
-        roundViolationCount: Number(student.roundViolations?.get("Coding") || 0),
-        maxAllowedViolations: MAX_VIOLATIONS_ALLOWED,
       });
     }
 
@@ -665,8 +648,6 @@ router.get("/assessment/:driveId", requireStudent, async (req, res) => {
       examEndAt: examEndAt.toISOString(),
       codingExpiresAt: student.codingExpiresAt?.toISOString(),
       savedSolutions: student.codingDrafts?.solutions || [],
-      roundViolationCount: Number(student.roundViolations?.get("Coding") || 0),
-      maxAllowedViolations: MAX_VIOLATIONS_ALLOWED,
     });
   } catch (err) {
     console.error("[coding/assessment] Error:", err);

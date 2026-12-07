@@ -1,67 +1,107 @@
 import { Router } from "express";
+import mongoose from "mongoose";
+import multer from "multer";
 import { requireStudent, requireCompany } from "../middleware/auth.js";
 import Student from "../models/Student.js";
 import HiringDrive from "../models/HiringDrive.js";
 import ProctoringEvent from "../models/ProctoringEvent.js";
-import Invitation from "../models/Invitation.js";
 import { normalizeRoundName } from "../utils/roundUtils.js";
+import { getProctoringSnapshotStream, saveProctoringSnapshot } from "../services/proctoringMedia.js";
+import { getProctoringConfig } from "../config/proctoring.js";
 
 const router = Router();
-const MAX_ALLOWED_VIOLATIONS = 2;
-const TERMINATION_THRESHOLD = 3;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024, files: 1 },
+});
+const EVENT_TYPES = new Set([
+  "FACE_NOT_VISIBLE", "MULTIPLE_PERSON_DETECTED", "FACE_COVERED", "CANDIDATE_LEFT_CAMERA",
+  "CAMERA_BLOCKED", "LOW_LIGHT", "LOOKING_AWAY", "PHONE_DETECTED", "ADDITIONAL_PERSON",
+  "TAB_SWITCH", "WINDOW_BLUR", "FULLSCREEN_EXIT", "COPY_ACTION", "PASTE_ACTION",
+  "CUT_ACTION", "POLICY_EVENT",
+]);
+const LEGACY_EVENT_TYPES = {
+  face: "FACE_NOT_VISIBLE",
+  "tab-switch": "TAB_SWITCH",
+  "window-blur": "WINDOW_BLUR",
+  fullscreen: "FULLSCREEN_EXIT",
+  "copy-paste": "COPY_ACTION",
+  device: "POLICY_EVENT",
+  policy: "POLICY_EVENT",
+};
+
+function normalizeEventType(value) {
+  const raw = String(value || "").trim();
+  const canonical = LEGACY_EVENT_TYPES[raw.toLowerCase()] || raw.toUpperCase().replace(/-/g, "_");
+  return EVENT_TYPES.has(canonical) ? canonical : null;
+}
+
+function parseEventPayload(req) {
+  if (typeof req.body?.event === "string") {
+    try {
+      return JSON.parse(req.body.event);
+    } catch {
+      return null;
+    }
+  }
+  return req.body || {};
+}
 
 function resolveRoundName(rawRound, student) {
-  const candidate = rawRound || student?.currentRound || "Aptitude";
-  const normalized = normalizeRoundName(candidate);
-  if (["Aptitude", "Coding", "Technical Oral", "HR"].includes(normalized)) {
-    return normalized;
-  }
-  return "Unknown";
+  const normalized = normalizeRoundName(rawRound || student?.currentRound || "Aptitude");
+  return ["Aptitude", "Coding", "Technical Oral", "HR"].includes(normalized) ? normalized : "Unknown";
 }
 
-function getRoundViolationCount(student, round) {
-  if (!student?.roundViolations) return 0;
-  if (student.roundViolations instanceof Map) {
-    return Number(student.roundViolations.get(round) || 0);
-  }
-  return Number(student.roundViolations[round] || 0);
+function uploadSnapshot(req, res, next) {
+  upload.single("snapshot")(req, res, (error) => {
+    if (error) {
+      const status = error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+      return res.status(status).json({ message: "Snapshot upload failed", error: error.message });
+    }
+    next();
+  });
 }
 
-function setRoundViolationCount(student, round, count) {
-  if (!student.roundViolations || !(student.roundViolations instanceof Map)) {
-    student.roundViolations = new Map(Object.entries(student.roundViolations || {}));
-  }
-  student.roundViolations.set(round, count);
+async function getCompanyDriveIds(companyId) {
+  const drives = await HiringDrive.find({ company: companyId }).select("_id").lean();
+  return drives.map((drive) => drive._id);
 }
+
+function serializeEvent(event) {
+  const student = event.student && typeof event.student === "object" ? event.student : null;
+  return {
+    ...event,
+    assessmentId: event.drive,
+    candidateId: student?._id || event.student,
+    candidateName: student?.name || "",
+    candidateEmail: student?.email || "",
+    snapshotUrl: event.snapshotId ? `/api/proctoring/snapshot/${event._id}` : null,
+  };
+}
+
+router.get("/config", requireStudent, (_req, res) => {
+  res.json(getProctoringConfig());
+});
 
 router.get("/status/:round", requireStudent, async (req, res) => {
   try {
     const student = await Student.findById(req.studentId);
-    if (!student) {
-      return res.status(404).json({ message: "Student not found" });
-    }
+    if (!student) return res.status(404).json({ message: "Student not found" });
 
     const round = resolveRoundName(req.params.round, student);
-    const count = getRoundViolationCount(student, round);
-    const isDisqualified =
-      (student.disqualifiedRounds || []).map(normalizeRoundName).includes(round) ||
-      count >= TERMINATION_THRESHOLD;
-
-    const recentEvents = await ProctoringEvent.find({
+    const roundViolationCount = await ProctoringEvent.countDocuments({
       student: student._id,
       drive: student.drive,
       round,
-    })
+    });
+    const recentEvents = await ProctoringEvent.find({ student: student._id, drive: student.drive, round })
       .sort({ occurredAt: -1 })
       .limit(10)
       .lean();
 
     res.json({
       round,
-      roundViolationCount: count,
-      maxAllowedViolations: MAX_ALLOWED_VIOLATIONS,
-      terminationThreshold: TERMINATION_THRESHOLD,
-      isDisqualified,
+      eventCount: roundViolationCount,
       recentEvents,
     });
   } catch (error) {
@@ -69,126 +109,183 @@ router.get("/status/:round", requireStudent, async (req, res) => {
   }
 });
 
-router.post("/events", requireStudent, async (req, res) => {
+async function createProctoringEvent(req, res) {
   try {
     const student = await Student.findById(req.studentId);
+    if (!student) return res.status(404).json({ message: "Student not found" });
 
-    if (!student) {
-      return res.status(404).json({ message: "Student not found" });
+    const payload = parseEventPayload(req);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return res.status(400).json({ message: "Event payload must be valid JSON" });
     }
 
-    const payload = req.body || {};
-    const round = resolveRoundName(payload.round || payload.metadata?.round, student);
-    const eventType = String(payload.eventType || "unknown");
-    const occurredAt = payload.occurredAt ? new Date(payload.occurredAt) : new Date();
+    const eventType = normalizeEventType(payload.eventType);
+    if (!eventType) return res.status(400).json({ message: "Unsupported proctoring event type" });
+    if (req.file && !["image/jpeg", "image/png"].includes(req.file.mimetype)) {
+      return res.status(415).json({ message: "Snapshots must be JPEG or PNG images" });
+    }
 
-    // Backend deduplication guard: ignore identical or simultaneous screen/focus event within 1.5s
-    const dedupeSince = new Date(occurredAt.getTime() - 1500);
-    const isFocusOrFullscreen = ["tab-switch", "window-blur", "fullscreen", "policy"].includes(eventType);
-    const recentDuplicate = await ProctoringEvent.findOne({
+    const round = resolveRoundName(payload.round || payload.metadata?.round, student);
+    const occurredAt = payload.occurredAt ? new Date(payload.occurredAt) : new Date();
+    if (Number.isNaN(occurredAt.getTime())) return res.status(400).json({ message: "Event timestamp is invalid" });
+
+    const duplicate = await ProctoringEvent.findOne({
       student: student._id,
       drive: student.drive,
       round,
-      occurredAt: { $gte: dedupeSince },
-      ...(isFocusOrFullscreen
-        ? { eventType: { $in: ["tab-switch", "window-blur", "fullscreen", "policy"] } }
-        : { eventType }),
+      eventType,
+      occurredAt: { $gte: new Date(occurredAt.getTime() - 1500), $lte: occurredAt },
     }).lean();
-
-    if (recentDuplicate) {
-      const currentCount = getRoundViolationCount(student, round);
-      return res.status(200).json({
-        message: "Duplicate rapid event ignored",
-        deduplicated: true,
-        event: recentDuplicate,
-        round,
-        roundViolationCount: currentCount,
-        maxAllowedViolations: MAX_ALLOWED_VIOLATIONS,
-        actionTaken: recentDuplicate.actionTaken || "warning",
-        shouldTerminate: currentCount >= TERMINATION_THRESHOLD,
-      });
+    if (duplicate) {
+      return res.status(200).json({ message: "Duplicate event ignored", deduplicated: true, event: duplicate });
     }
 
-    // Only count screen/policy/focus/device/face violations toward round violation limit
-    const currentCount = getRoundViolationCount(student, round);
-    const nextCount = currentCount + 1;
-    setRoundViolationCount(student, round, nextCount);
-
-    let actionTaken = "warning";
-    let warningMessage = `Warning (1/${MAX_ALLOWED_VIOLATIONS}) in ${round} Round: ${payload.message || "Screen violation recorded."}`;
-
-    if (nextCount === 2) {
-      actionTaken = "final-warning";
-      warningMessage = `Final Warning (2/${MAX_ALLOWED_VIOLATIONS}) in ${round} Round: One more violation will terminate and disqualify this round.`;
-    } else if (nextCount >= TERMINATION_THRESHOLD) {
-      actionTaken = "terminated";
-      warningMessage = `Maximum violation limit reached (${nextCount}/${MAX_ALLOWED_VIOLATIONS}) in ${round} Round. Assessment terminated.`;
-      if (!student.disqualifiedRounds.map(normalizeRoundName).includes(round)) {
-        student.disqualifiedRounds.push(round);
-      }
-      student.disqualificationReason = `Exceeded maximum screen violations (${nextCount}) during ${round} Round`;
-      student.result = "Rejected";
-      student.assessmentStatus = "Completed";
-      student.completedAt = student.completedAt || new Date();
-
-      await Invitation.findOneAndUpdate(
-        { student: student._id, drive: student.drive },
-        { result: "Rejected", assessmentStatus: "Completed", completedAt: student.completedAt }
-      );
-    }
-
-    await student.save();
-
+    const severity = ["low", "medium", "high"].includes(payload.severity) ? payload.severity : "medium";
+    const confidence = Number(payload.confidence);
     const event = await ProctoringEvent.create({
       student: student._id,
       drive: student.drive,
       round,
       eventType,
-      severity: nextCount >= 2 ? "high" : (payload.severity || "medium"),
-      message: payload.message || "Proctoring event logged",
-      roundViolationCount: nextCount,
-      actionTaken,
-      metadata: { ...(payload.metadata || {}), round },
+      severity,
+      confidence: Number.isFinite(confidence) && confidence >= 0 && confidence <= 1 ? confidence : null,
+      message: String(payload.message || eventType).slice(0, 500),
+      roundViolationCount: 0,
+      actionTaken: "logged",
+      metadata: payload.metadata && typeof payload.metadata === "object" && !Array.isArray(payload.metadata)
+        ? payload.metadata
+        : {},
       occurredAt,
     });
 
+    if (req.file) {
+      try {
+        const snapshotId = await saveProctoringSnapshot(req.file, event._id);
+        event.snapshotId = snapshotId;
+        event.snapshotExpiresAt = new Date(Date.now() + getProctoringConfig().snapshotRetentionDays * 86400000);
+        await event.save();
+      } catch (error) {
+        console.error("[proctoring] Snapshot persistence failed:", error.message);
+        return res.status(500).json({ message: "Event was recorded, but its snapshot could not be stored" });
+      }
+    }
+
     res.status(201).json({
-      message: warningMessage,
-      event,
-      round,
-      roundViolationCount: nextCount,
-      maxAllowedViolations: MAX_ALLOWED_VIOLATIONS,
-      actionTaken,
-      shouldTerminate: nextCount >= TERMINATION_THRESHOLD,
+      message: "Integrity flag recorded for recruiter review",
+      actionTaken: "logged",
+      event: serializeEvent(event.toObject()),
     });
   } catch (error) {
     res.status(500).json({ message: "Failed to log proctoring event", error: error.message });
   }
-});
+}
+
+router.post("/event", requireStudent, uploadSnapshot, createProctoringEvent);
+router.post("/events", requireStudent, uploadSnapshot, createProctoringEvent);
 
 router.get("/events", requireCompany, async (req, res) => {
   try {
-    const drives = await HiringDrive.find({ company: req.companyId }).select("_id");
-    const driveIds = drives.map((d) => d._id);
-    const events = await ProctoringEvent.find({ drive: { $in: driveIds } }).sort({ occurredAt: -1 }).lean();
-    res.json(events);
+    const driveIds = await getCompanyDriveIds(req.companyId);
+    const events = await ProctoringEvent.find({ drive: { $in: driveIds } })
+      .populate("student", "name email")
+      .sort({ occurredAt: -1 })
+      .lean();
+    res.json(events.map(serializeEvent));
   } catch (error) {
     res.status(500).json({ message: "Failed to load proctoring events", error: error.message });
   }
 });
 
-router.get("/report/:driveId", requireCompany, async (req, res) => {
+router.get("/events/:candidate", requireCompany, async (req, res) => {
   try {
-    const drive = await HiringDrive.findOne({ _id: req.params.driveId, company: req.companyId });
-
-    if (!drive) {
-      return res.status(404).json({ message: "Drive not found" });
+    if (!mongoose.Types.ObjectId.isValid(req.params.candidate)) {
+      return res.status(400).json({ message: "Invalid candidate ID" });
     }
+    const student = await Student.findOne({ _id: req.params.candidate, company: req.companyId }).select("_id drive");
+    if (!student) return res.status(404).json({ message: "Candidate not found" });
 
-    const events = await ProctoringEvent.find({ drive: drive._id }).sort({ occurredAt: -1 }).lean();
-    res.json({ driveId: drive._id, events });
+    const events = await ProctoringEvent.find({ student: student._id, drive: student.drive })
+      .populate("student", "name email")
+      .sort({ occurredAt: -1 })
+      .lean();
+    res.json(events.map(serializeEvent));
+  } catch (error) {
+    res.status(500).json({ message: "Failed to load candidate proctoring events", error: error.message });
+  }
+});
+
+router.get("/report/:assessment", requireCompany, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.assessment)) {
+      return res.status(400).json({ message: "Invalid assessment ID" });
+    }
+    const drive = await HiringDrive.findOne({ _id: req.params.assessment, company: req.companyId }).select("_id driveName");
+    if (!drive) return res.status(404).json({ message: "Assessment not found" });
+
+    const events = await ProctoringEvent.find({ drive: drive._id })
+      .populate("student", "name email")
+      .sort({ occurredAt: -1 })
+      .lean();
+    const serialized = events.map(serializeEvent);
+    const counts = serialized.reduce((summary, event) => {
+      summary.total += 1;
+      summary[event.eventType] = (summary[event.eventType] || 0) + 1;
+      return summary;
+    }, { total: 0 });
+
+    res.json({ assessmentId: drive._id, driveName: drive.driveName, summary: counts, events: serialized });
   } catch (error) {
     res.status(500).json({ message: "Failed to load proctoring report", error: error.message });
+  }
+});
+
+router.get("/snapshot/:eventId", requireCompany, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.eventId)) {
+      return res.status(400).json({ message: "Invalid event ID" });
+    }
+    const event = await ProctoringEvent.findById(req.params.eventId).select("drive snapshotId snapshotExpiresAt");
+    if (!event?.snapshotId || (event.snapshotExpiresAt && event.snapshotExpiresAt <= new Date())) {
+      return res.status(404).json({ message: "Snapshot not found or expired" });
+    }
+    const drive = await HiringDrive.findOne({ _id: event.drive, company: req.companyId }).select("_id");
+    if (!drive) return res.status(404).json({ message: "Snapshot not found" });
+
+    const snapshot = await getProctoringSnapshotStream(event.snapshotId);
+    res.setHeader("Content-Type", snapshot.contentType);
+    res.setHeader("Cache-Control", "private, no-store");
+    snapshot.stream.on("error", () => {
+      if (!res.headersSent) res.status(404).end();
+    });
+    snapshot.stream.pipe(res);
+  } catch (error) {
+    res.status(404).json({ message: "Snapshot not found" });
+  }
+});
+
+router.patch("/review", requireCompany, async (req, res) => {
+  try {
+    const { eventId, status, reviewNotes } = req.body || {};
+    if (!mongoose.Types.ObjectId.isValid(eventId)) return res.status(400).json({ message: "Invalid event ID" });
+    if (!["pending", "reviewed", "dismissed"].includes(status)) {
+      return res.status(400).json({ message: "Review status must be pending, reviewed, or dismissed" });
+    }
+    if (typeof reviewNotes !== "undefined" && typeof reviewNotes !== "string") {
+      return res.status(400).json({ message: "Review notes must be text" });
+    }
+
+    const event = await ProctoringEvent.findById(eventId);
+    if (!event) return res.status(404).json({ message: "Proctoring event not found" });
+    const drive = await HiringDrive.findOne({ _id: event.drive, company: req.companyId }).select("_id");
+    if (!drive) return res.status(404).json({ message: "Proctoring event not found" });
+
+    event.status = status;
+    event.reviewedBy = status === "pending" ? null : req.companyId;
+    event.reviewNotes = String(reviewNotes || "").trim().slice(0, 2000);
+    await event.save();
+    res.json({ message: "Proctoring review saved", event });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to save proctoring review", error: error.message });
   }
 });
 

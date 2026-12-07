@@ -12,6 +12,7 @@ import studentRoutes from "./routes/student.routes.js";
 import proctoringRoutes from "./routes/proctoring.routes.js";
 import codingRoutes from "./routes/coding.routes.js";
 import { seedCodingQuestions } from "./utils/seedCodingQuestions.js";
+import { startProctoringRetentionCleanup } from "./services/proctoringMedia.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -21,6 +22,7 @@ dotenv.config({ path: envPath });
 const app = express();
 const port = process.env.PORT || 5000;
 let server;
+let proctoringCleanupTimer;
 
 const rawClientUrls = process.env.CLIENT_URL ? process.env.CLIENT_URL.split(",") : ["http://localhost:5173"];
 const allowedOrigins = rawClientUrls.map((u) => u.trim().replace(/\/+$/, ""));
@@ -61,6 +63,7 @@ async function startServer() {
   try {
     await connectDatabase();
     await seedCodingQuestions();
+    proctoringCleanupTimer = startProctoringRetentionCleanup();
 
     server = app.listen(port, () => {
       console.log(`Synthora backend running on http://localhost:${port}`);
@@ -86,6 +89,7 @@ async function startServer() {
 async function shutdown(signal) {
   try {
     console.log(`Received ${signal}. Shutting down gracefully...`);
+    if (proctoringCleanupTimer) clearInterval(proctoringCleanupTimer);
     if (server) {
       await new Promise((resolve, reject) => {
         server.close((err) => {
