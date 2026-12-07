@@ -83,6 +83,7 @@ export default function Assessment() {
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraStatus, setCameraStatus] = useState<"idle" | "requesting" | "active" | "denied" | "unavailable">("idle");
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraRequestRef = useRef<Promise<MediaStream | null> | null>(null);
 
   // Timer state (server-authoritative)
   const [aptitudeExpiresAt, setAptitudeExpiresAt] = useState<string | null>(null);
@@ -113,26 +114,43 @@ export default function Assessment() {
     setCameraStatus("idle");
   }, [cameraStream]);
 
-  const requestCamera = useCallback(async (): Promise<MediaStream | null> => {
+  const requestCamera = useCallback((): Promise<MediaStream | null> => {
+    if (cameraRequestRef.current) return cameraRequestRef.current;
+
     setCameraStatus("requesting");
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraStatus("unavailable");
+    const request = (async (): Promise<MediaStream | null> => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setCameraStatus("unavailable");
+          return null;
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        setCameraStream(stream);
+        setCameraStatus("active");
+        return stream;
+      } catch (err: unknown) {
+        if (err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
+          setCameraStatus("denied");
+        } else {
+          setCameraStatus("unavailable");
+        }
         return null;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      setCameraStream(stream);
-      setCameraStatus("active");
-      return stream;
-    } catch (err: unknown) {
-      if (err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
-        setCameraStatus("denied");
-      } else {
-        setCameraStatus("unavailable");
-      }
-      return null;
-    }
+    })();
+
+    cameraRequestRef.current = request;
+    void request.then(() => {
+      if (cameraRequestRef.current === request) cameraRequestRef.current = null;
+    });
+    return request;
   }, []);
+
+  // An assessment restored as Started bypasses the pre-exam camera request.
+  // Wait for consent, then acquire the stream so the preview and detectors resume.
+  useEffect(() => {
+    if (!hasStartedExam || !hasConsent || cameraStream || cameraStatus !== "idle") return;
+    void requestCamera();
+  }, [cameraStatus, cameraStream, hasConsent, hasStartedExam, requestCamera]);
 
   // Attach stream to video element
   useEffect(() => {
@@ -633,6 +651,7 @@ export default function Assessment() {
                 <p className="text-xs text-slate-400 px-3 text-center">
                   {cameraStatus === "denied" ? "Camera access denied" :
                    cameraStatus === "unavailable" ? "Camera unavailable" :
+                   cameraStatus === "requesting" ? "Starting camera…" :
                    "Camera not active"}
                 </p>
               </div>
@@ -644,7 +663,8 @@ export default function Assessment() {
               {cameraStatus === "active" ? <Camera className="h-3.5 w-3.5" /> : <CameraOff className="h-3.5 w-3.5" />}
               {cameraStatus === "active" ? "Camera Active" :
                cameraStatus === "denied" ? "Camera Denied" :
-               cameraStatus === "unavailable" ? "Camera Unavailable" : "Camera Off"}
+               cameraStatus === "unavailable" ? "Camera Unavailable" :
+               cameraStatus === "requesting" ? "Starting Camera" : "Camera Off"}
             </p>
             <p className="flex items-center justify-between gap-2 border-t border-slate-700 px-3 py-2 text-[10px] font-semibold text-slate-300">
               <span>{hasStartedExam && isProctorArmed && isDetectionReady ? "Live analysis active · video not recorded" : "Camera analysis starting or unavailable"}</span>
