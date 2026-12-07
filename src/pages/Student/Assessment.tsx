@@ -260,13 +260,14 @@ export default function Assessment() {
     stream: cameraStream,
   });
 
-  useFaceDetection({
+  const { warning: faceWarning } = useFaceDetection({
     stream: cameraStream,
     isEnabled: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
     onFlag: (eventType, metadata) => {
       void recordViolation(eventType, `${eventType.replace(/_/g, " ").toLowerCase()} detected during Aptitude assessment.`, metadata);
     },
   });
+  const proctorStatusMessage = [proctorWarning, faceWarning].filter(Boolean).join(" ") || null;
 
   useTabFocusMonitor({
     isActive: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
@@ -324,7 +325,7 @@ export default function Assessment() {
   const submitNow = useCallback(async (reason?: string) => {
     if (hasSubmittedRef.current) return;
     // Manual submission is only allowed after every question has an answer.
-    // Timed expiry and proctoring termination still submit the saved work.
+    // Timed expiry submits the saved work; integrity flags never trigger submission.
     if (!reason && (!questions.length || questions.some((question) => !answers[question.id]))) {
       setMessage("Answer every question before submitting the assessment.");
       return;
@@ -678,17 +679,17 @@ export default function Assessment() {
           {(proctoringViolations.length > 0 || aptViolationCount > 0) && (
             <div className="mt-5 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3">
               <p className="text-xs font-bold text-amber-400">Integrity flags: {aptViolationCount}</p>
-              {proctorWarning && <p className="mt-1 text-[11px] text-amber-300">{proctorWarning}</p>}
+              {proctorStatusMessage && <p className="mt-1 text-[11px] text-amber-300">{proctorStatusMessage}</p>}
             </div>
           )}
         </aside>
 
         {/* ── Question Panel ───────────────────────────────────────────────── */}
         <section className="flex-1 overflow-y-auto p-6 lg:p-8">
-          {proctorWarning && (
+          {proctorStatusMessage && (
             <div className="mb-4 rounded-xl border border-amber-400/40 bg-amber-400/15 px-4 py-3 text-sm font-bold text-amber-200">
               <AlertTriangle className="inline h-4 w-4 mr-1.5" />
-              {proctorWarning}
+              {proctorStatusMessage}
             </div>
           )}
           {message && (

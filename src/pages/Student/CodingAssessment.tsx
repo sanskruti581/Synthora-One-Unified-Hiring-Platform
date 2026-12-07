@@ -310,7 +310,7 @@ export default function CodingAssessment() {
     };
   }, [driveId, hasStartedExam, questions, selectedLanguages, userCodes]);
 
-  // Round-wise Proctoring (Max 2 warnings, 3rd violation terminates Coding Round)
+  // Integrity events are recorded for recruiter review only.
   const {
     violationCount,
     warningMessage: proctoringWarning,
@@ -825,7 +825,7 @@ export default function CodingAssessment() {
                   <Camera className="h-4 w-4 text-emerald-500" /> Web camera and microphone must remain active throughout the Coding Round
                 </li>
                 <li className="flex items-center gap-2.5">
-                  <AlertTriangle className="h-4 w-4 text-amber-500" /> Maximum 2 screen violations allowed; the 3rd violation terminates this round
+                  <AlertTriangle className="h-4 w-4 text-amber-500" /> Integrity flags are recorded for recruiter review and do not terminate this assessment
                 </li>
                 <li className="flex items-center gap-2.5">
                   <Code2 className="h-4 w-4 text-sky-500" /> External copy-paste is disabled; internal editor editing works normally

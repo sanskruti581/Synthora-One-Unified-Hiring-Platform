@@ -161,6 +161,7 @@ export default function TechnicalOralRound() {
   useEffect(() => {
     if (!hasConsent) return;
     let stream: MediaStream | null = null;
+    let cancelled = false;
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError("Camera access requires a supported browser and a secure connection (HTTPS or localhost).");
       return;
@@ -168,6 +169,10 @@ export default function TechnicalOralRound() {
     navigator.mediaDevices
       ?.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
       .then((s) => {
+        if (cancelled) {
+          s.getTracks().forEach((track) => track.stop());
+          return;
+        }
         stream = s;
         setCameraError("");
         setCameraStream(s);
@@ -183,6 +188,7 @@ export default function TechnicalOralRound() {
       });
 
     return () => {
+      cancelled = true;
       stream?.getTracks().forEach((track) => track.stop());
     };
   }, [hasConsent]);
@@ -223,7 +229,7 @@ export default function TechnicalOralRound() {
     return () => window.clearTimeout(timeout);
   }, []);
 
-  // Round-wise Proctoring (Max 2 warnings; 3rd violation terminates Technical Oral)
+  // Integrity events are recorded for recruiter review only.
   const {
     violationCount,
     warningMessage: proctorWarning,
@@ -235,13 +241,14 @@ export default function TechnicalOralRound() {
     stream: cameraStream,
   });
 
-  useFaceDetection({
+  const { warning: faceWarning } = useFaceDetection({
     stream: cameraStream,
     isEnabled: !isFinished && isFullscreen && isProctorArmed,
     onFlag: (eventType, metadata) => {
       void recordViolation(eventType, `${eventType.replace(/_/g, " ").toLowerCase()} detected during Technical Oral.`, metadata);
     },
   });
+  const combinedProctorWarning = [proctorWarning, faceWarning].filter(Boolean).join(" ") || null;
 
   useTabFocusMonitor({
     isActive: !isInitializing && !isFinished && hasEnteredFullscreen && isProctorArmed,
@@ -499,14 +506,10 @@ export default function TechnicalOralRound() {
               </div>
             </div>
 
-            {proctorWarning ? (
-              <div className={`mt-3 flex items-start gap-2 rounded-xl border p-2.5 text-xs font-semibold ${
-                violationCount >= 2
-                  ? "bg-rose-500/10 border-rose-500/30 text-rose-400"
-                  : "bg-amber-500/10 border-amber-500/20 text-amber-500"
-              }`}>
+            {combinedProctorWarning ? (
+              <div role="status" className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-2.5 text-xs font-semibold text-amber-500">
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>{proctorWarning}</span>
+                <span>{combinedProctorWarning}</span>
               </div>
             ) : null}
 
