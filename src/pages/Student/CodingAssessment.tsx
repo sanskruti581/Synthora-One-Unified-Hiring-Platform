@@ -24,8 +24,9 @@ import { ProctoringReport } from "../../components/ProctoringReport";
 import { useCountdown } from "../../hooks/useCountdown";
 import { useTabFocusMonitor } from "../../hooks/useTabFocusMonitor";
 import { useFaceDetection } from "../../hooks/useFaceDetection";
-import { useDeviceDetection } from "../../hooks/useDeviceDetection";
 import { useRoundProctoring } from "../../hooks/useRoundProctoring";
+import { useProctoringConsent } from "../../hooks/useProctoringConsent";
+import ProctoringConsentDialog from "../../components/ProctoringConsentDialog";
 import { isScreenshotShortcut } from "../../utils/proctoringViolationLogic";
 import {
   getCodingAssessment,
@@ -68,6 +69,7 @@ export default function CodingAssessment() {
   const { driveId = "" } = useParams();
   const location = useLocation();
   const fromAptitude = Boolean((location.state as { fromAptitude?: boolean } | null)?.fromAptitude);
+  const { hasConsent, acceptConsent, declineConsent } = useProctoringConsent(driveId || "coding");
 
   // Data States
   const [assessmentData, setAssessmentData] = useState<CodingAssessmentData | null>(null);
@@ -87,7 +89,6 @@ export default function CodingAssessment() {
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [showPrepModal, setShowPrepModal] = useState(false);
   const [hasPermissionError, setHasPermissionError] = useState(false);
-  const [isAutoSubmitted, setIsAutoSubmitted] = useState(false);
   const [message, setMessage] = useState("");
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
 
@@ -261,7 +262,6 @@ export default function CodingAssessment() {
             };
           }),
           autoSubmitted: Boolean(reason),
-          terminationReason: reason && reason.toLowerCase().includes("violation") ? reason : undefined,
         };
         const response = await submitCodingRound(payload);
         setCompletionMessage(response.data.message || "Your assessment has been submitted successfully. Please check your registered email for recruitment updates.");
@@ -313,7 +313,6 @@ export default function CodingAssessment() {
   // Round-wise Proctoring (Max 2 warnings, 3rd violation terminates Coding Round)
   const {
     violationCount,
-    maxAllowedViolations,
     warningMessage: proctoringWarning,
     violations: proctoringViolations,
     recordViolation,
@@ -321,11 +320,7 @@ export default function CodingAssessment() {
     round: "Coding",
     isActive: hasStartedExam && proctorReady && isProctorArmed && !hasSubmittedRef.current,
     isDemoMode,
-    maxAllowedViolations: 2,
-    onTerminate: async (reason) => {
-      setIsAutoSubmitted(true);
-      await submitNow(reason);
-    },
+    stream: cameraStream,
   });
 
   const handleProctorViolation = useCallback(
@@ -390,10 +385,10 @@ export default function CodingAssessment() {
 
   // Auto-start exam if transitioned from Aptitude
   useEffect(() => {
-    if (!loading && assessmentData && !assessmentData.isCompleted && fromAptitude && !hasStartedExam && !isSecuringExam) {
+    if (hasConsent && !loading && assessmentData && !assessmentData.isCompleted && fromAptitude && !hasStartedExam && !isSecuringExam) {
       void handleStartExam();
     }
-  }, [loading, assessmentData, fromAptitude, hasStartedExam, isSecuringExam]);
+  }, [hasConsent, loading, assessmentData, fromAptitude, hasStartedExam, isSecuringExam]);
 
   useEffect(() => {
     return () => {
@@ -414,18 +409,8 @@ export default function CodingAssessment() {
   const { faceStatus, warning: faceWarning } = useFaceDetection({
     stream: cameraStream,
     isEnabled: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
-    onFaceMissing: () => {
-      void recordViolation("face", "Face not detected. Please stay within camera view.", { source: "face-detection" });
-    },
-  });
-
-  const { warning: deviceWarning } = useDeviceDetection({
-    stream: cameraStream,
-    isEnabled: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
-    onDeviceDetected: () => {
-      void recordViolation("device", "External device detected. Please keep devices away.", {
-        source: "device-detection",
-      });
+    onFlag: (eventType, metadata) => {
+      void recordViolation(eventType, `${eventType.replace(/_/g, " ").toLowerCase()} detected during Coding assessment.`, metadata);
     },
   });
 
@@ -436,6 +421,7 @@ export default function CodingAssessment() {
 
   // Start Exam Initialization
   const handleStartExam = async () => {
+    if (!hasConsent) return;
     if (hasStartedExam || isSecuringExam || assessmentData?.isCompleted) return;
 
     setMessage("");
@@ -765,20 +751,6 @@ export default function CodingAssessment() {
     );
   }
 
-  if (isAutoSubmitted && hasSubmittedRef.current && !completionMessage) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-950 px-5 py-10 text-white font-inter">
-        <div className="w-full max-w-xl rounded-3xl border border-rose-400/30 bg-white/10 p-8 text-center shadow-2xl shadow-rose-950/40">
-          <p className="text-sm font-extrabold uppercase tracking-[0.24em] text-rose-300">Coding Round Terminated</p>
-          <h1 className="mt-3 text-3xl font-extrabold">Test submitted due to policy violation</h1>
-          <p className="mt-4 text-sm leading-7 text-slate-300">
-            {message || "Your assessment has been submitted. Your responses are under review. Please check your registered email for recruitment updates."}
-          </p>
-        </div>
-      </main>
-    );
-  }
-
   // Completed Screen (also prevents duplicate submission on refresh)
   if (completionMessage) {
     return (
@@ -802,6 +774,7 @@ export default function CodingAssessment() {
   if (!hasStartedExam) {
     return (
       <main className="min-h-screen bg-slate-50 px-5 py-6 font-inter text-slate-950 dark:bg-slate-950 dark:text-white sm:px-8">
+        <ProctoringConsentDialog open={!hasConsent} onAccept={acceptConsent} onDecline={declineConsent} />
         <header className="mx-auto flex max-w-6xl items-center justify-between">
           <div className="flex items-center gap-3">
             <img src={logo} alt="" className="h-10 w-10" />
@@ -907,10 +880,11 @@ export default function CodingAssessment() {
     );
   }
 
-  const combinedProctorWarning = [proctoringWarning, faceWarning, deviceWarning].filter(Boolean).join(" ") || null;
+  const combinedProctorWarning = [proctoringWarning, faceWarning].filter(Boolean).join(" ") || null;
 
   return (
     <div className="h-screen flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden font-inter text-slate-900 dark:text-white">
+      <ProctoringConsentDialog open={!hasConsent} onAccept={acceptConsent} onDecline={declineConsent} />
       {/* Header */}
       <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-white/10 flex items-center justify-between px-4 sm:px-6 shrink-0 shadow-sm z-20 gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -979,7 +953,7 @@ export default function CodingAssessment() {
           warningMessage={combinedProctorWarning}
         >
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-            <ProctoringReport title={`Coding Round Proctoring (${violationCount}/${maxAllowedViolations} warnings)`} violations={proctoringViolations} />
+            <ProctoringReport title={`Coding Round Integrity Flags (${violationCount})`} violations={proctoringViolations} />
             {clipboardNotice && (
               <span className="rounded-lg bg-amber-100 dark:bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-800 dark:text-amber-200">
                 {clipboardNotice}

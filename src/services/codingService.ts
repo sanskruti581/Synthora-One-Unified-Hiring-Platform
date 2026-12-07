@@ -95,7 +95,6 @@ export async function submitCodingRound(data: {
   driveId: string;
   solutions: { questionId: string; language: string; sourceCode: string }[];
   autoSubmitted?: boolean;
-  terminationReason?: string;
 }) {
   return api.post<SubmitCodeResponse>("/coding/submit", data);
 }

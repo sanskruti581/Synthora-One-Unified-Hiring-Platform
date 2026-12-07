@@ -3,8 +3,8 @@ import {
   getRoundProctoringStatus,
   logProctoringEvent,
   type AssessmentRoundName,
+  type ProctoringEventPayload,
 } from "../services/proctoringService";
-import { formatViolationBanner } from "../utils/proctoringViolationLogic";
 
 export interface ProctoringLogItem {
   id: number;
@@ -18,141 +18,166 @@ interface UseRoundProctoringOptions {
   round: AssessmentRoundName;
   isActive: boolean;
   isDemoMode?: boolean;
-  maxAllowedViolations?: number;
-  onTerminate?: (reason: string) => void | Promise<void>;
+  stream?: MediaStream | null;
 }
 
-export function useRoundProctoring({
-  round,
-  isActive,
-  isDemoMode = false,
-  maxAllowedViolations = 2,
-  onTerminate,
-}: UseRoundProctoringOptions) {
+const HIGH_SEVERITY_FLAGS = new Set([
+  "MULTIPLE_PERSON_DETECTED",
+  "ADDITIONAL_PERSON",
+  "PHONE_DETECTED",
+  "CAMERA_BLOCKED",
+  "FACE_COVERED",
+]);
+
+function normalizeEventType(type: string) {
+  const legacyTypes: Record<string, string> = {
+    face: "FACE_NOT_VISIBLE",
+    "tab-switch": "TAB_SWITCH",
+    "window-blur": "WINDOW_BLUR",
+    fullscreen: "FULLSCREEN_EXIT",
+    "copy-paste": "COPY_ACTION",
+    device: "POLICY_EVENT",
+    policy: "POLICY_EVENT",
+  };
+  return legacyTypes[type.toLowerCase()] || type.toUpperCase().replace(/-/g, "_");
+}
+
+async function captureSnapshot(stream: MediaStream) {
+  const video = document.createElement("video");
+  video.srcObject = stream;
+  video.muted = true;
+  video.playsInline = true;
+
+  try {
+    await video.play();
+    if (!video.videoWidth || !video.videoHeight) return undefined;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.min(video.videoWidth, 640);
+    canvas.height = Math.round((canvas.width * video.videoHeight) / video.videoWidth);
+    const context = canvas.getContext("2d");
+    if (!context) return undefined;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return await new Promise<Blob | undefined>((resolve) => {
+      canvas.toBlob((blob) => resolve(blob || undefined), "image/jpeg", 0.72);
+    });
+  } finally {
+    video.pause();
+    video.srcObject = null;
+  }
+}
+
+export function useRoundProctoring({ round, isActive, isDemoMode = false, stream = null }: UseRoundProctoringOptions) {
   const [violationCount, setViolationCount] = useState(0);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
   const [violations, setViolations] = useState<ProctoringLogItem[]>([]);
-  const [isTerminated, setIsTerminated] = useState(false);
+  const lastRecordedAtRef = useRef<Map<string, number>>(new Map());
 
-  const violationCountRef = useRef(0);
-  const lastViolationAtRef = useRef(0);
-  const terminatedRef = useRef(false);
-  const onTerminateRef = useRef(onTerminate);
-  onTerminateRef.current = onTerminate;
-
-  // Restore round-specific violation count from MongoDB on load / page refresh
   useEffect(() => {
     if (isDemoMode) return;
     let mounted = true;
     getRoundProctoringStatus(round)
-      .then((res) => {
+      .then(({ data }) => {
         if (!mounted) return;
-        const count = Number(res.data.roundViolationCount || 0);
-        violationCountRef.current = count;
-        setViolationCount(count);
-
-        if (res.data.recentEvents?.length) {
-          setViolations(
-            res.data.recentEvents.map((ev, idx) => ({
-              id: idx + 1,
-              type: ev.eventType,
-              message: ev.message,
-              timestamp: ev.occurredAt,
-              round,
-            }))
-          );
-        }
-
-        if (count > 0 && count <= maxAllowedViolations) {
-          setWarningMessage(formatViolationBanner(count, maxAllowedViolations));
-        }
-
-        if (res.data.isDisqualified && !terminatedRef.current) {
-          terminatedRef.current = true;
-          setIsTerminated(true);
-          const termMsg = formatViolationBanner(count, maxAllowedViolations);
-          setWarningMessage(termMsg);
-          void onTerminateRef.current?.(termMsg);
-        }
+        setViolationCount(data.eventCount);
+        setViolations(data.recentEvents.map((event, index) => ({
+          id: index + 1,
+          type: event.eventType,
+          message: event.message,
+          timestamp: event.occurredAt,
+          round,
+        })));
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (mounted) {
+          setWarningMessage("Proctoring history could not be loaded. Integrity flags will be sent when the connection is restored.");
+        }
+        console.error("[proctoring] Failed to load round status:", error);
+      });
 
     return () => {
       mounted = false;
     };
-  }, [isDemoMode, maxAllowedViolations, round]);
+  }, [isDemoMode, round]);
 
   const recordViolation = useCallback(
-    async (type: string, rawReason: string, metadata?: Record<string, unknown>) => {
-      if (!isActive || terminatedRef.current) return;
+    async (rawType: string, rawReason: string, metadata?: Record<string, unknown>) => {
+      if (!isActive) return;
 
-      // Client-side cooldown to prevent duplicate events from simultaneous listeners (e.g. blur + visibilitychange + fullscreen)
+      const eventType = normalizeEventType(rawType);
       const now = Date.now();
-      if (now - lastViolationAtRef.current < 1600) {
-        return;
-      }
-      lastViolationAtRef.current = now;
+      const lastRecordedAt = lastRecordedAtRef.current.get(eventType) || 0;
+      if (now - lastRecordedAt < 1600) return;
+      lastRecordedAtRef.current.set(eventType, now);
 
-      let nextCount = violationCountRef.current + 1;
-      let shouldTerminate = nextCount > maxAllowedViolations;
-      let banner = formatViolationBanner(nextCount, maxAllowedViolations, rawReason);
-
-      if (!isDemoMode) {
+      const severity: ProctoringEventPayload["severity"] = HIGH_SEVERITY_FLAGS.has(eventType) ? "high" : "medium";
+      let snapshot: Blob | undefined;
+      if (severity === "high" && stream) {
         try {
-          const response = await logProctoringEvent({
-            round,
-            eventType: type,
-            severity: nextCount >= 2 ? "high" : "medium",
-            message: rawReason,
-            metadata: { ...(metadata || {}), round },
-            occurredAt: new Date().toISOString(),
-          });
-
-          if (response.data?.deduplicated) {
-            const serverCount = Number(response.data.roundViolationCount ?? violationCountRef.current);
-            violationCountRef.current = serverCount;
-            setViolationCount(serverCount);
-            return;
-          }
-
-          if (typeof response.data?.roundViolationCount === "number") {
-            nextCount = response.data.roundViolationCount;
-          }
-          if (typeof response.data?.shouldTerminate === "boolean") {
-            shouldTerminate = response.data.shouldTerminate;
-          }
-          if (response.data?.message) {
-            banner = response.data.message;
-          }
-        } catch {
-          // Keep local fallback count if network temporarily fails
+          snapshot = await captureSnapshot(stream);
+        } catch (error) {
+          console.error("[proctoring] Could not capture a flag snapshot:", error);
         }
       }
 
-      violationCountRef.current = nextCount;
-      setViolationCount(nextCount);
-      setWarningMessage(banner);
-      setViolations((prev) => [
-        { id: Date.now(), type, message: rawReason, timestamp: new Date().toISOString(), round },
-        ...prev,
-      ]);
+      const occurredAt = new Date().toISOString();
+      const payload: ProctoringEventPayload = {
+        round,
+        eventType,
+        severity,
+        confidence: typeof metadata?.confidence === "number" ? metadata.confidence : undefined,
+        message: rawReason,
+        metadata,
+        occurredAt,
+        snapshot,
+      };
 
-      if (shouldTerminate && !terminatedRef.current) {
-        terminatedRef.current = true;
-        setIsTerminated(true);
-        await onTerminateRef.current?.(banner);
+      if (isDemoMode) {
+        setViolations((previous) => [
+          { id: Date.now(), type: eventType, message: rawReason, timestamp: occurredAt, round },
+          ...previous,
+        ]);
+        setViolationCount((count) => count + 1);
+        return;
+      }
+
+      try {
+        const { data } = await logProctoringEvent(payload);
+        if (data.deduplicated) return;
+        setViolationCount((count) => count + 1);
+        setWarningMessage("Integrity flag recorded for recruiter review. It does not affect your assessment result.");
+        setViolations((previous) => [
+          { id: Date.now(), type: eventType, message: rawReason, timestamp: occurredAt, round },
+          ...previous,
+        ]);
+      } catch (error) {
+        setWarningMessage("An integrity flag could not be saved because of a connection issue. Your assessment can continue.");
+        console.error("[proctoring] Failed to record integrity flag:", error);
       }
     },
-    [isActive, isDemoMode, maxAllowedViolations, round]
+    [isActive, isDemoMode, round, stream],
   );
+
+  useEffect(() => {
+    if (!isActive) return;
+    const handleClipboard = (event: ClipboardEvent) => {
+      const eventType = event.type === "copy" ? "COPY_ACTION" : event.type === "paste" ? "PASTE_ACTION" : "CUT_ACTION";
+      void recordViolation(eventType, `${event.type} action during assessment.`);
+    };
+    document.addEventListener("copy", handleClipboard);
+    document.addEventListener("paste", handleClipboard);
+    document.addEventListener("cut", handleClipboard);
+    return () => {
+      document.removeEventListener("copy", handleClipboard);
+      document.removeEventListener("paste", handleClipboard);
+      document.removeEventListener("cut", handleClipboard);
+    };
+  }, [isActive, recordViolation]);
 
   return {
     violationCount,
-    maxAllowedViolations,
     warningMessage,
     violations,
-    isTerminated,
+    isTerminated: false,
     recordViolation,
   };
 }
-

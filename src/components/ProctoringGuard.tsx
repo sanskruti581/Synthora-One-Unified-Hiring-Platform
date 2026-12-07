@@ -29,10 +29,10 @@ export function ProctoringGuard({
       <div className="flex items-center justify-between rounded-2xl border border-sky-200 bg-slate-950 px-4 py-3 text-sm font-semibold text-sky-100 dark:border-sky-400/20 dark:bg-slate-900">
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4" />
-          <span>Proctoring Active</span>
+          <span>Integrity monitoring active</span>
         </div>
         <div className="flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-sky-300">
-          <span>{violationCount} warning{violationCount === 1 ? "" : "s"}</span>
+          <span>{violationCount} flag{violationCount === 1 ? "" : "s"} logged</span>
         </div>
       </div>
 

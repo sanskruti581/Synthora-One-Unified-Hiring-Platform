@@ -15,23 +15,26 @@ import {
   Volume2,
 } from "lucide-react";
 import ThemeToggle from "../../components/ThemeToggle";
-import { useDeviceDetection } from "../../hooks/useDeviceDetection";
 import { useFaceDetection } from "../../hooks/useFaceDetection";
 import { useTabFocusMonitor } from "../../hooks/useTabFocusMonitor";
 import { useRoundProctoring } from "../../hooks/useRoundProctoring";
+import { useProctoringConsent } from "../../hooks/useProctoringConsent";
 import { useSpeechTranscription } from "../../hooks/useSpeechTranscription";
+import ProctoringConsentDialog from "../../components/ProctoringConsentDialog";
 import {
-  finishHRInterview,
   startHRInterview,
   submitHRAnswer,
   type HRInterviewSession,
   type HRQuestionTurn,
 } from "../../services/hrInterviewService";
 import logo from "../../../images/logo.png";
+import { useParams } from "react-router-dom";
 
 const QUESTION_TIME_LIMIT = 120; // 120 seconds per HR question
 
 export default function HRRound() {
+  const { driveId = "" } = useParams();
+  const { hasConsent, acceptConsent, declineConsent } = useProctoringConsent(driveId || "hr-round");
   const [session, setSession] = useState<HRInterviewSession | null>(null);
   const [currentQuestion, setCurrentQuestion] = useState<HRQuestionTurn | null>(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
@@ -53,7 +56,6 @@ export default function HRRound() {
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [hasEnteredFullscreen, setHasEnteredFullscreen] = useState(Boolean(document.fullscreenElement));
   const [isProctorArmed, setIsProctorArmed] = useState(false);
-  const [isTerminatedByViolation, setIsTerminatedByViolation] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -137,6 +139,7 @@ export default function HRRound() {
 
   // Camera Setup
   useEffect(() => {
+    if (!hasConsent) return;
     let stream: MediaStream | null = null;
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError("Camera access requires a supported browser and a secure connection (HTTPS or localhost).");
@@ -160,7 +163,7 @@ export default function HRRound() {
     return () => {
       stream?.getTracks().forEach((track) => track.stop());
     };
-  }, []);
+  }, [hasConsent]);
 
   const retryCamera = async () => {
     setCameraError("");
@@ -201,42 +204,19 @@ export default function HRRound() {
   // Round-wise Proctoring (Max 2 warnings; 3rd violation terminates HR Round)
   const {
     violationCount,
-    maxAllowedViolations,
     warningMessage: proctorWarning,
     recordViolation,
   } = useRoundProctoring({
     round: "HR",
-    isActive: !isInitializing && !initError && !isFinished && hasEnteredFullscreen && isProctorArmed && !isTerminatedByViolation,
-    maxAllowedViolations: 2,
-    onTerminate: async (reason) => {
-      setIsTerminatedByViolation(true);
-      stopListening();
-      stopSpeaking();
-      if (session?.sessionId) {
-        try {
-          const res = await finishHRInterview(session.sessionId, reason);
-          setSession(res.data);
-        } catch {
-          setCompletionError("We could not confirm submission. Please contact the hiring company.");
-        }
-      }
-      setIsFinished(true);
-    },
+    isActive: !isInitializing && !initError && !isFinished && hasEnteredFullscreen && isProctorArmed,
+    stream: cameraStream,
   });
 
   useFaceDetection({
     stream: cameraStream,
     isEnabled: !isFinished && isFullscreen && isProctorArmed,
-    onFaceMissing: () => {
-      void recordViolation("face", "Face not detected. Please stay within camera view.", { source: "hr-face-detection" });
-    },
-  });
-
-  useDeviceDetection({
-    stream: cameraStream,
-    isEnabled: !isFinished && isFullscreen && isProctorArmed,
-    onDeviceDetected: () => {
-      void recordViolation("device", "External device detected during HR interview.", { source: "hr-device-detection" });
+    onFlag: (eventType, metadata) => {
+      void recordViolation(eventType, `${eventType.replace(/_/g, " ").toLowerCase()} detected during HR Interview.`, metadata);
     },
   });
 
@@ -261,7 +241,7 @@ export default function HRRound() {
   }, [hasEnteredFullscreen, isFinished, isProctorArmed, recordViolation]);
 
   const handleAnswerSubmit = useCallback(async () => {
-    if (isSubmittingRef.current || !session?.sessionId || isTerminatedByViolation) return;
+    if (isSubmittingRef.current || !session?.sessionId) return;
     isSubmittingRef.current = true;
     setIsSubmittingAnswer(true);
 
@@ -294,7 +274,6 @@ export default function HRRound() {
   }, [
     currentQuestionIndex,
     interimText,
-    isTerminatedByViolation,
     resetTranscript,
     reviewedAnswer,
     session?.sessionId,
@@ -380,6 +359,7 @@ export default function HRRound() {
 
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-5 font-inter text-slate-950 dark:bg-slate-950 dark:text-white sm:px-8">
+      <ProctoringConsentDialog open={!hasConsent} onAccept={acceptConsent} onDecline={declineConsent} />
       <header className="mx-auto flex max-w-7xl items-center justify-between pb-4 border-b border-slate-200 dark:border-white/10">
         <div className="flex items-center gap-3">
           <img src={logo} alt="Synthora Logo" className="h-10 w-10" />
@@ -457,9 +437,9 @@ export default function HRRound() {
             ) : null}
 
             <p className="mt-2 text-right text-[11px] font-bold text-slate-400">
-              Screen warnings (HR):{" "}
-              <span className={violationCount > 0 ? "text-rose-500" : "text-emerald-500"}>
-                {violationCount} / {maxAllowedViolations}
+              Integrity flags (HR):{" "}
+              <span className={violationCount > 0 ? "text-amber-500" : "text-emerald-500"}>
+                {violationCount}
               </span>
             </p>
           </div>
@@ -473,7 +453,7 @@ export default function HRRound() {
               <li>This round has <strong>8 personalized AI questions</strong> tailored to your resume, projects, and role.</li>
               <li>Click <strong>Start Speaking</strong> to answer via voice, then review or edit your transcript before submitting.</li>
               <li>Answers are evaluated fairly on clarity, professionalism, teamwork, problem-solving, and role alignment.</li>
-              <li>Maximum 2 screen warnings allowed; a 3rd violation terminates this round.</li>
+              <li>Integrity flags are logged for recruiter review and do not terminate your assessment.</li>
             </ul>
           </div>
         </section>

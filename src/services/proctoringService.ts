@@ -1,54 +1,49 @@
 import api from "./api";
 
-function getStoredEvents() {
-  if (typeof window === "undefined") {
-    return [] as Array<Record<string, unknown>>;
-  }
-
-  try {
-    const raw = window.localStorage.getItem("synthora-proctoring-events");
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function persistEvents(events: Array<Record<string, unknown>>) {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  window.localStorage.setItem("synthora-proctoring-events", JSON.stringify(events));
-}
-
 export type AssessmentRoundName = "Aptitude" | "Coding" | "Technical Oral" | "HR";
+export type ProctoringSeverity = "low" | "medium" | "high";
+export type ProctoringReviewStatus = "pending" | "reviewed" | "dismissed";
 
 export interface ProctoringEventPayload {
   round?: AssessmentRoundName;
   eventType: string;
-  severity?: "low" | "medium" | "high";
+  severity?: ProctoringSeverity;
+  confidence?: number;
   message: string;
   metadata?: Record<string, unknown>;
   occurredAt?: string;
+  snapshot?: Blob;
+}
+
+export interface ProctoringEvent {
+  _id: string;
+  candidateId: string;
+  candidateName: string;
+  candidateEmail: string;
+  assessmentId: string;
+  round: AssessmentRoundName | "Unknown";
+  eventType: string;
+  severity: ProctoringSeverity;
+  confidence?: number | null;
+  message: string;
+  occurredAt: string;
+  snapshotUrl: string | null;
+  status: ProctoringReviewStatus;
+  reviewedBy?: string | null;
+  reviewNotes: string;
+  metadata: Record<string, unknown>;
 }
 
 export interface ProctoringEventResponse {
   message: string;
   deduplicated?: boolean;
-  round?: string;
-  roundViolationCount?: number;
-  maxAllowedViolations?: number;
-  actionTaken?: "warning" | "final-warning" | "terminated" | "logged";
-  shouldTerminate?: boolean;
-  event?: Record<string, unknown>;
+  actionTaken?: "logged";
+  event?: ProctoringEvent;
 }
 
 export interface RoundProctoringStatusResponse {
   round: string;
-  roundViolationCount: number;
-  maxAllowedViolations: number;
-  terminationThreshold: number;
-  isDisqualified: boolean;
+  eventCount: number;
   recentEvents: Array<{
     _id: string;
     eventType: string;
@@ -59,47 +54,57 @@ export interface RoundProctoringStatusResponse {
   }>;
 }
 
+export interface ProctoringReport {
+  assessmentId: string;
+  driveName: string;
+  summary: Record<string, number>;
+  events: ProctoringEvent[];
+}
+
+export interface ProctoringConfig {
+  faceMissingTime: number;
+  lookingAwayTime: number;
+  candidateMissingTime: number;
+  brightnessThreshold: number;
+  phoneConfidence: number;
+  multipleFaceThreshold: number;
+  detectionIntervalMs: number;
+  snapshotRetentionDays: number;
+  eventRetentionDays: number;
+}
+
+export async function getProctoringConfig() {
+  return api.get<ProctoringConfig>("/proctoring/config");
+}
+
 export async function getRoundProctoringStatus(round: AssessmentRoundName) {
-  try {
-    return await api.get<RoundProctoringStatusResponse>(`/proctoring/status/${encodeURIComponent(round)}`);
-  } catch {
-    return {
-      data: {
-        round,
-        roundViolationCount: 0,
-        maxAllowedViolations: 2,
-        terminationThreshold: 3,
-        isDisqualified: false,
-        recentEvents: [],
-      },
-    };
-  }
+  return api.get<RoundProctoringStatusResponse>(`/proctoring/status/${encodeURIComponent(round)}`);
 }
 
-export async function logProctoringEvent(payload: ProctoringEventPayload): Promise<{ data: ProctoringEventResponse }> {
-  try {
-    return await api.post<ProctoringEventResponse>("/proctoring/events", payload);
-  } catch {
-    const events = getStoredEvents();
-    events.push({
-      ...payload,
-      occurredAt: payload.occurredAt || new Date().toISOString(),
-      storedLocally: true,
-    });
-    persistEvents(events);
-
-    return { data: { message: "Violation stored locally", event: events[events.length - 1] } };
-  }
+export async function logProctoringEvent(payload: ProctoringEventPayload) {
+  const { snapshot, ...event } = payload;
+  const formData = new FormData();
+  formData.append("event", JSON.stringify(event));
+  if (snapshot) formData.append("snapshot", snapshot, "proctoring-snapshot.jpg");
+  return api.post<ProctoringEventResponse>("/proctoring/event", formData);
 }
 
-export async function getProctoringReport(driveId: string) {
-  try {
-    return await api.get(`/proctoring/report/${driveId}`);
-  } catch {
-    const events = getStoredEvents().filter((event: Record<string, unknown>) => {
-      const driveIdValue = event.driveId ?? (event.metadata as Record<string, unknown> | undefined)?.driveId;
-      return driveIdValue === driveId;
-    });
-    return { data: { driveId, events } };
-  }
+export async function getProctoringReport(assessmentId: string) {
+  return api.get<ProctoringReport>(`/proctoring/report/${encodeURIComponent(assessmentId)}`);
+}
+
+export async function getCandidateProctoringEvents(candidateId: string) {
+  return api.get<ProctoringEvent[]>(`/proctoring/events/${encodeURIComponent(candidateId)}`);
+}
+
+export async function reviewProctoringEvent(payload: {
+  eventId: string;
+  status: ProctoringReviewStatus;
+  reviewNotes: string;
+}) {
+  return api.patch<{ message: string; event: ProctoringEvent }>("/proctoring/review", payload);
+}
+
+export async function getProctoringSnapshot(snapshotUrl: string) {
+  return api.get<Blob>(snapshotUrl, { responseType: "blob" });
 }

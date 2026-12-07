@@ -47,6 +47,76 @@ After evaluation, candidates are scored and ranked so hiring teams can quickly i
 
 Because hiring involves sensitive candidate information, the project emphasizes professional-grade data handling, reliable workflows, and controlled access patterns.
 
+### Review-Only Assessment Integrity Flags
+
+Assessment rounds can request camera/microphone permission after the candidate accepts the consent notice. During an active round, camera frames are analyzed locally in a throttled Web Worker using MediaPipe face and pose tasks. The browser records visibility, focus, fullscreen, and clipboard events. Flags and optional still snapshots are submitted to the backend for recruiter review; they never terminate an assessment, change a candidate's status, or make hiring decisions.
+
+The current detectors provide heuristic observations (face visibility/count, approximate head direction, pose count, brightness, and near-black frames). They are not proof of misconduct and may produce false positives. **Phone detection using YOLO and reliable face-covering classification are not implemented**; the API accepts those event types for compatibility, but the client does not generate them automatically. `PROCTORING_PHONE_CONFIDENCE` is reserved until a compatible, licensed model is configured. Do not treat the absence of a flag as evidence that no behavior occurred.
+
+#### Proctoring architecture
+
+```mermaid
+flowchart LR
+  Candidate[Candidate assessment page] -->|consent + camera stream| Worker[Local MediaPipe Web Worker]
+  Worker -->|heuristic observations| Browser[Thresholds and browser event monitors]
+  Browser -->|integrity flags + high-severity stills| API[Express proctoring API]
+  API --> Events[(MongoDB ProctoringEvent)]
+  API --> Snapshots[(Private GridFS proctoring_snapshots)]
+  Recruiter[Company drive page] -->|scoped report, snapshot, review| API
+  API --> Timeline[Recruiter timeline]
+```
+
+#### Proctoring event sequence
+
+```mermaid
+sequenceDiagram
+  participant C as Candidate browser
+  participant W as Local worker
+  participant A as Express API
+  participant D as MongoDB / GridFS
+  participant R as Recruiter
+  C->>C: Show consent before requesting camera
+  C->>W: Transfer throttled frame for local analysis
+  W-->>C: Return face, pose, and direction observations
+  C->>A: POST /api/proctoring/event (flag; high severity may include still)
+  A->>D: Save review event and optional private snapshot
+  A-->>C: Confirm event logged; assessment continues
+  R->>A: GET assessment report and authorized snapshot
+  A-->>R: Return timeline and review state
+  R->>A: PATCH review notes/status
+  A->>D: Save recruiter review
+```
+
+#### Proctoring API and data retention
+
+- `GET /api/proctoring/config` — authenticated candidate detection thresholds.
+- `POST /api/proctoring/event` — record an integrity flag; accepts one JPEG/PNG still (maximum 2 MB). The legacy `POST /events` alias remains available.
+- `GET /api/proctoring/events/:candidate` and `GET /api/proctoring/report/:assessment` — company-scoped candidate timeline and assessment report.
+- `GET /api/proctoring/snapshot/:eventId` — private snapshot access for an authorized company.
+- `PATCH /api/proctoring/review` — recruiter marks a flag reviewed/dismissed and stores notes.
+- Snapshot stills are stored in MongoDB GridFS bucket `proctoring_snapshots` and expire after 90 days by default. Event/review metadata expires after one year. A cleanup job removes expired snapshots every six hours; MongoDB TTL indexes remove expired events.
+- Set thresholds in `backend/.env`: `PROCTORING_FACE_MISSING_MS`, `PROCTORING_LOOKING_AWAY_MS`, `PROCTORING_CANDIDATE_MISSING_MS`, `PROCTORING_BRIGHTNESS_THRESHOLD`, `PROCTORING_MULTIPLE_FACE_THRESHOLD`, `PROCTORING_DETECTION_INTERVAL_MS`, and `PROCTORING_SNAPSHOT_RETENTION_DAYS`. `PROCTORING_PHONE_CONFIDENCE` is currently reserved because phone detection is not enabled.
+
+#### Enable proctoring storage
+
+Configure `MONGO_URI`, then run once from the `backend` directory before deploying the updated API:
+
+```powershell
+npm run migrate:proctoring
+```
+
+The migration backfills review/retention fields for existing records and creates the model indexes. Camera frames are not continuously uploaded or recorded; only still images attached to high-severity flags are sent to GridFS.
+
+#### Proctoring validation checklist
+
+- Verify consent is shown before any camera permission request in each assessment round.
+- Verify accepted consent starts the preview and declining consent prevents assessment start.
+- Exercise face missing/count, approximate look-away, candidate missing, low-light, near-black, tab/window/fullscreen, and clipboard events; confirm events only add recruiter-review records.
+- Confirm high-severity flags attach a still snapshot, and that snapshots are private, company-scoped, and removed after expiry.
+- Confirm recruiters can load assessment/candidate timelines, add notes, mark reviewed/dismissed, and cannot access another company's events.
+- Confirm a flag does not submit, terminate, disqualify, or change the candidate's assessment result.
+- Phone and face-covering detection require future model-backed implementation and are not covered by the current detector.
+
 ## How Synthora.AI Helps
 
 Synthora.AI is useful for companies, recruiters, placement teams, and hiring managers who need to handle many candidates efficiently. It is especially valuable when hiring drives require consistent evaluation across large candidate pools.

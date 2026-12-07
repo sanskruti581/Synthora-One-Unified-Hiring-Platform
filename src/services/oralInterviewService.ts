@@ -60,8 +60,8 @@ export async function getOralSession(sessionId: string) {
   return api.get<OralInterviewSession>(`/students/oral/${sessionId}`);
 }
 
-export async function finishOralInterview(sessionId: string, terminationReason?: string) {
-  return api.post<OralInterviewSession>(`/students/oral/${sessionId}/finish`, terminationReason ? { terminationReason } : {});
+export async function finishOralInterview(sessionId: string) {
+  return api.post<OralInterviewSession>(`/students/oral/${sessionId}/finish`, {});
 }
 
 export async function getRecruiterOralDetails(driveId: string, studentId: string) {

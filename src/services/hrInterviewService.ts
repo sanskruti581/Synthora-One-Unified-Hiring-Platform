@@ -65,8 +65,8 @@ export async function getHRSession(sessionId: string) {
   return api.get<HRInterviewSession>(`/students/hr/${sessionId}`);
 }
 
-export async function finishHRInterview(sessionId: string, terminationReason?: string) {
-  return api.post<HRInterviewSession>(`/students/hr/${sessionId}/finish`, terminationReason ? { terminationReason } : {});
+export async function finishHRInterview(sessionId: string) {
+  return api.post<HRInterviewSession>(`/students/hr/${sessionId}/finish`, {});
 }
 
 export async function getRecruiterHRDetails(driveId: string, studentId: string) {

@@ -170,6 +170,17 @@ backend\.env
 
 Do not put `GROQ_API_KEY` in frontend `.env`.
 
+### Proctoring storage migration
+
+After configuring `MONGO_URI` in `backend\.env`, run the one-time schema/index migration from the backend folder:
+
+```powershell
+cd backend
+npm run migrate:proctoring
+```
+
+Assessment proctoring is review-only. Candidate frames are analyzed locally; the backend receives event metadata and optional high-severity still snapshots. Snapshots are kept in the MongoDB GridFS `proctoring_snapshots` bucket for 90 days by default, and review-event metadata expires after one year. Configure detection thresholds with the `PROCTORING_*` values in `backend\.env.example`. The current implementation does not include automatic phone detection or reliable face-covering classification.
+
 ### Invitation shows Closed
 
 The exam date/time has already passed. Create a new drive with today's date and a future time.

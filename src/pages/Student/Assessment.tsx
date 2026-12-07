@@ -14,6 +14,9 @@ import {
 import { getAssessment, saveAssessmentAnswers, startAssessmentForDrive, submitAssessment, type AssessmentData } from "../../services/studentService";
 import { useRoundProctoring } from "../../hooks/useRoundProctoring";
 import { useTabFocusMonitor } from "../../hooks/useTabFocusMonitor";
+import { useFaceDetection } from "../../hooks/useFaceDetection";
+import { useProctoringConsent } from "../../hooks/useProctoringConsent";
+import ProctoringConsentDialog from "../../components/ProctoringConsentDialog";
 import api from "../../services/api";
 import logo from "../../../images/logo.png";
 
@@ -57,6 +60,7 @@ async function fetchAptitudeQuestions(driveId: string): Promise<AptitudeQuestion
 // ── Component ─────────────────────────────────────────────────────────────────
 export default function Assessment() {
   const { driveId = "" } = useParams();
+  const { hasConsent, acceptConsent, declineConsent } = useProctoringConsent(driveId || "aptitude");
 
   // Assessment data
   const [assessment, setAssessment] = useState<AssessmentData | null>(null);
@@ -253,8 +257,14 @@ export default function Assessment() {
     round: "Aptitude",
     isActive: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
     isDemoMode,
-    onTerminate: async (reason) => {
-      await submitNow(reason);
+    stream: cameraStream,
+  });
+
+  useFaceDetection({
+    stream: cameraStream,
+    isEnabled: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
+    onFlag: (eventType, metadata) => {
+      void recordViolation(eventType, `${eventType.replace(/_/g, " ").toLowerCase()} detected during Aptitude assessment.`, metadata);
     },
   });
 
@@ -282,8 +292,8 @@ export default function Assessment() {
 
     const handleKeydown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && ["c", "v", "x"].includes(e.key.toLowerCase())) {
-        e.preventDefault();
-        void recordViolation("copy-paste", "Copy-paste blocked during Aptitude assessment.");
+        const eventType = e.key.toLowerCase() === "c" ? "COPY_ACTION" : e.key.toLowerCase() === "v" ? "PASTE_ACTION" : "CUT_ACTION";
+        void recordViolation(eventType, `${eventType.replace("_ACTION", "").toLowerCase()} keyboard shortcut during Aptitude assessment.`);
       }
     };
 
@@ -355,6 +365,7 @@ export default function Assessment() {
 
   // ── Start exam ───────────────────────────────────────────────────────────────
   const handleStartExam = async () => {
+    if (!hasConsent) return;
     setMessage("");
     setIsSecuringExam(true);
 
@@ -448,6 +459,7 @@ export default function Assessment() {
   if (!hasStartedExam) {
     return (
       <main className="min-h-screen bg-slate-50 dark:bg-slate-950 px-5 py-6">
+        <ProctoringConsentDialog open={!hasConsent} onAccept={acceptConsent} onDecline={declineConsent} />
         <header className="mx-auto flex max-w-5xl items-center justify-between">
           <a href="/" className="flex items-center gap-3">
             <img src={logo} alt="Synthora" className="h-10 w-10" />
@@ -553,6 +565,7 @@ export default function Assessment() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-white flex flex-col">
+      <ProctoringConsentDialog open={!hasConsent} onAccept={acceptConsent} onDecline={declineConsent} />
       {/* ── Top Bar ──────────────────────────────────────────────────────────── */}
       <header className="flex h-14 items-center justify-between border-b border-slate-800 px-5">
         <div className="flex items-center gap-3">
@@ -661,10 +674,10 @@ export default function Assessment() {
             </div>
           </div>
 
-          {/* Proctoring violations summary */}
+          {/* Recruiter-review integrity flags */}
           {(proctoringViolations.length > 0 || aptViolationCount > 0) && (
-            <div className="mt-5 rounded-xl border border-rose-400/20 bg-rose-400/5 p-3">
-              <p className="text-xs font-bold text-rose-400">Violations: {aptViolationCount} / 2</p>
+            <div className="mt-5 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3">
+              <p className="text-xs font-bold text-amber-400">Integrity flags: {aptViolationCount}</p>
               {proctorWarning && <p className="mt-1 text-[11px] text-amber-300">{proctorWarning}</p>}
             </div>
           )}
@@ -673,11 +686,7 @@ export default function Assessment() {
         {/* ── Question Panel ───────────────────────────────────────────────── */}
         <section className="flex-1 overflow-y-auto p-6 lg:p-8">
           {proctorWarning && (
-            <div className={`mb-4 rounded-xl border px-4 py-3 text-sm font-bold ${
-              aptViolationCount >= 2
-                ? "border-rose-500/40 bg-rose-500/15 text-rose-200"
-                : "border-amber-400/40 bg-amber-400/15 text-amber-200"
-            }`}>
+            <div className="mb-4 rounded-xl border border-amber-400/40 bg-amber-400/15 px-4 py-3 text-sm font-bold text-amber-200">
               <AlertTriangle className="inline h-4 w-4 mr-1.5" />
               {proctorWarning}
             </div>

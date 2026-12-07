@@ -4,6 +4,7 @@ import { Download, Mail, RefreshCw, MessageSquare, UserCheck, CalendarClock, Cod
 import DashboardLayout from "../../../layouts/DashboardLayout";
 import OralInterviewModal from "../../../components/OralInterviewModal";
 import HRInterviewModal from "../../../components/HRInterviewModal";
+import ProctoringTimeline from "../../../components/ProctoringTimeline";
 import CodingConfigEditor, { createEmptyCodingQuestion } from "../../../components/CodingConfigEditor";
 import {
   downloadDriveFile,
@@ -510,6 +511,8 @@ export default function DriveDetails() {
             })}
           </div>
         </section>
+
+        <ProctoringTimeline assessmentId={driveId} />
 
         <section className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur">
           <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
