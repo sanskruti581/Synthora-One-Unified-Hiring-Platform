@@ -44,6 +44,16 @@ const codingQuestionSchema = new mongoose.Schema(
       c: String,
       cpp: String,
     },
+    functionSignature: {
+      name: { type: String, trim: true, default: "" },
+      returnType: { type: String, trim: true, default: "" },
+      parameters: [
+        {
+          name: { type: String, trim: true, default: "" },
+          type: { type: String, trim: true, default: "" },
+        },
+      ],
+    },
     testCases: [testCaseSchema],
     marks: { type: Number, default: 10 },
     timeLimit: { type: Number, default: 2000 }, // execution timeout per test case in ms

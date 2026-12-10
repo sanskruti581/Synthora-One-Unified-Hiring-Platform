@@ -20,19 +20,16 @@ import {
 import Editor, { type OnMount } from "@monaco-editor/react";
 import ThemeToggle from "../../components/ThemeToggle";
 import { ProctoringGuard } from "../../components/ProctoringGuard";
-import { ProctoringReport } from "../../components/ProctoringReport";
 import { useCountdown } from "../../hooks/useCountdown";
-import { useTabFocusMonitor } from "../../hooks/useTabFocusMonitor";
 import { useFaceDetection } from "../../hooks/useFaceDetection";
-import { useRoundProctoring } from "../../hooks/useRoundProctoring";
 import { useProctoringConsent } from "../../hooks/useProctoringConsent";
 import ProctoringConsentDialog from "../../components/ProctoringConsentDialog";
-import { isScreenshotShortcut } from "../../utils/proctoringViolationLogic";
 import {
   getCodingAssessment,
   getCodingQuestions,
   runCode,
   saveCodingDraft,
+  startCodingAssessment,
   submitCodingRound,
   type CodingQuestion,
   type CodingAssessmentData,
@@ -60,6 +57,32 @@ const DEFAULT_STARTER_CODES: Record<LanguageKey, string> = {
 
 function getStarterCode(q: CodingQuestion | undefined, lang: LanguageKey): string {
   if (!q) return DEFAULT_STARTER_CODES[lang];
+  const signature = q.functionSignature;
+  if (signature?.name) {
+    const name = signature.name.replace(/[^A-Za-z_$][^A-Za-z0-9_$]*$/g, "").replace(/[^A-Za-z0-9_$]/g, "_") || "solve";
+    const parameters = (signature.parameters || []).filter((parameter) => parameter.name && parameter.type);
+    const returnType = signature.returnType || "";
+    if (lang === "javascript") {
+      const jsParams = parameters.map((parameter) => parameter.name).join(", ");
+      return `function ${name}(${jsParams}) {\n  // Write your solution here\n}\n\nconst fs = require('fs');\nconst input = fs.readFileSync(0, 'utf-8').trim();\n// Parse input and call ${name}\n`;
+    }
+    if (lang === "python") {
+      const pyParams = parameters.map((parameter) => `${parameter.name}`).join(", ");
+      return `import sys\n\ndef ${name}(${pyParams})${returnType ? " -> " + returnType : ""}:\n    # Write your solution here\n    pass\n\nif __name__ == '__main__':\n    data = sys.stdin.read().strip()\n    # Parse input and call ${name}\n`;
+    }
+    if (lang === "java") {
+      const javaParams = parameters.map((parameter) => `${parameter.type} ${parameter.name}`).join(", ");
+      return `import java.util.*;\n\npublic class Solution {\n    public static ${returnType || "void"} ${name}(${javaParams}) {\n        // Write your solution here\n    }\n\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n    }\n}\n`;
+    }
+    if (lang === "c") {
+      const cParams = parameters.map((parameter) => `${parameter.type} ${parameter.name}`).join(", ");
+      return `#include <stdio.h>\n\n${returnType || "void"} ${name}(${cParams}) {\n    // Write your solution here\n}\n\nint main() {\n    // Parse stdin and call ${name}\n    return 0;\n}\n`;
+    }
+    if (lang === "cpp") {
+      const cppParams = parameters.map((parameter) => `${parameter.type} ${parameter.name}`).join(", ");
+      return `#include <bits/stdc++.h>\nusing namespace std;\n\n${returnType || "void"} ${name}(${cppParams}) {\n    // Write your solution here\n}\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    // Parse stdin and call ${name}\n    return 0;\n}\n`;
+    }
+  }
   const custom = q.starterCode?.[lang];
   if (custom && custom.trim().length > 0) return custom;
   return DEFAULT_STARTER_CODES[lang];
@@ -77,14 +100,12 @@ export default function CodingAssessment() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isDemoMode] = useState(Boolean(typeof window !== "undefined" && !window.localStorage.getItem("synthora-token")));
 
   // Proctoring & Lifecycle States
   const [hasStartedExam, setHasStartedExam] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [isSecuringExam, setIsSecuringExam] = useState(false);
-  const [isProctorArmed, setIsProctorArmed] = useState(false);
   const [isMicReady, setIsMicReady] = useState(false);
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [showPrepModal, setShowPrepModal] = useState(false);
@@ -122,7 +143,7 @@ export default function CodingAssessment() {
   const isDraggingHorizRef = useRef(false);
   const isDraggingVertRef = useRef(false);
 
-  const proctorReady = isDemoMode ? Boolean(isMicReady && isCameraReady) : Boolean(cameraStream && isMicReady && isCameraReady);
+  const proctorReady = Boolean(cameraStream && isMicReady && isCameraReady);
   const canStartExam = Boolean(assessmentData && !assessmentData.isCompleted);
 
   useEffect(() => {
@@ -226,16 +247,18 @@ export default function CodingAssessment() {
   // Timer logic
   const timerEndAt = useMemo(() => {
     if (!assessmentData) return null;
-    if (assessmentData.codingExpiresAt) return assessmentData.codingExpiresAt;
     if (assessmentData.startedAt) {
+      if (assessmentData.examEndAt) return assessmentData.examEndAt;
+      if (assessmentData.codingExpiresAt) return assessmentData.codingExpiresAt;
       const start = new Date(assessmentData.startedAt).getTime();
       return new Date(start + assessmentData.codingDurationMinutes * 60000).toISOString();
     }
-    return assessmentData.examEndAt || null;
+    return null;
   }, [assessmentData]);
 
-  const countdown = useCountdown(hasStartedExam && timerEndAt ? timerEndAt : new Date().toISOString());
+  const countdown = useCountdown(timerEndAt || "1970-01-01T00:00:00.000Z");
   const isTimeExpired = Boolean(hasStartedExam && timerEndAt && Date.now() >= new Date(timerEndAt).getTime());
+  const hasDeadlineExpired = Boolean(timerEndAt && Date.now() >= new Date(timerEndAt).getTime());
 
   // Submit Logic
   const submitNow = useCallback(
@@ -310,57 +333,6 @@ export default function CodingAssessment() {
     };
   }, [driveId, hasStartedExam, questions, selectedLanguages, userCodes]);
 
-  // Integrity events are recorded for recruiter review only.
-  const {
-    violationCount,
-    isConnected: isProctoringConnected,
-    warningMessage: proctoringWarning,
-    violations: proctoringViolations,
-    recordViolation,
-  } = useRoundProctoring({
-    round: "Coding",
-    isActive: hasStartedExam && proctorReady && isProctorArmed && !hasSubmittedRef.current,
-    isDemoMode,
-    stream: cameraStream,
-  });
-
-  const handleProctorViolation = useCallback(
-    (reason: string, details?: { eventType?: string; metadata?: Record<string, unknown> }) => {
-      if (!hasStartedExam || !proctorReady || !isProctorArmed || hasSubmittedRef.current) return;
-      void recordViolation(details?.eventType ?? "policy", reason, details?.metadata);
-    },
-    [hasStartedExam, isProctorArmed, proctorReady, recordViolation]
-  );
-
-  // Fullscreen & Shortcut events
-  useEffect(() => {
-    if (!hasStartedExam || !proctorReady || !isProctorArmed) return;
-
-    const handleFullscreenChange = () => {
-      if (!document.fullscreenElement) {
-        handleProctorViolation("Fullscreen mode was exited during the Coding Round.", { eventType: "fullscreen" });
-      }
-    };
-
-    const handleScreenshotCapture = (event: KeyboardEvent) => {
-      if (isScreenshotShortcut(event)) {
-        event.preventDefault();
-        handleProctorViolation("Screenshot capture is not allowed during the Coding Round.", {
-          eventType: "screenshot",
-          metadata: { key: event.key, code: event.code, source: "keyboard-shortcut" },
-        });
-      }
-    };
-
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
-    document.addEventListener("keydown", handleScreenshotCapture);
-
-    return () => {
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
-      document.removeEventListener("keydown", handleScreenshotCapture);
-    };
-  }, [handleProctorViolation, hasStartedExam, isProctorArmed, proctorReady]);
-
   // Video element binding
   const setVideoRef = useCallback(
     (el: HTMLVideoElement | null) => {
@@ -397,27 +369,9 @@ export default function CodingAssessment() {
     };
   }, [cameraStream]);
 
-  // Arm proctoring after brief buffer
-  useEffect(() => {
-    if (!hasStartedExam || !proctorReady) {
-      setIsProctorArmed(false);
-      return;
-    }
-    const timeout = window.setTimeout(() => setIsProctorArmed(true), 2500);
-    return () => window.clearTimeout(timeout);
-  }, [hasStartedExam, proctorReady]);
-
   const { faceStatus, warning: faceWarning, isDetectionReady } = useFaceDetection({
     stream: cameraStream,
-    isEnabled: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
-    onFlag: (eventType, metadata) => {
-      void recordViolation(eventType, `${eventType.replace(/_/g, " ").toLowerCase()} detected during Coding assessment.`, metadata);
-    },
-  });
-
-  useTabFocusMonitor({
-    isActive: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
-    onViolation: handleProctorViolation,
+    isEnabled: hasStartedExam && !hasSubmittedRef.current,
   });
 
   // Start Exam Initialization
@@ -446,16 +400,20 @@ export default function CodingAssessment() {
           const mediaErr = err as { name?: string };
           if (mediaErr?.name === "NotAllowedError" || mediaErr?.name === "PermissionDeniedError") {
             setMessage("Camera & microphone access was denied. Please allow permissions in your browser to proceed.");
+          } else if (mediaErr?.name === "NotFoundError" || mediaErr?.name === "DevicesNotFoundError") {
+            setMessage("No camera or microphone was found. Connect a device and try again.");
+          } else if (mediaErr?.name === "NotReadableError" || mediaErr?.name === "TrackStartError") {
+            setMessage("The camera or microphone is already in use or unavailable. Close other applications and retry.");
+          } else if (mediaErr?.name === "AbortError") {
+            setMessage("Camera initialization was interrupted. Retry when the device is ready.");
           } else {
             setMessage("Camera and microphone access could not be acquired.");
           }
           setHasPermissionError(true);
           setIsCameraReady(false);
           setIsMicReady(false);
-          if (!isDemoMode) {
-            setIsSecuringExam(false);
-            return;
-          }
+          setIsSecuringExam(false);
+          return;
         }
       }
 
@@ -481,14 +439,18 @@ export default function CodingAssessment() {
         return;
       }
 
-      if (isDemoMode) {
-        setIsMicReady(true);
-        setIsCameraReady(Boolean(stream));
-      }
+      const response = await startCodingAssessment(driveId);
+      setAssessmentData((current) => current ? { ...current, ...response.data } : response.data);
 
       setHasStartedExam(true);
-    } catch {
-      setMessage("An unexpected error occurred while starting the Coding Round.");
+    } catch (error: unknown) {
+      stream?.getTracks().forEach((track) => track.stop());
+      setCameraStream(null);
+      setIsCameraReady(false);
+      setIsMicReady(false);
+      const errorMessage = (error as { response?: { data?: { error?: string; message?: string } } })?.response?.data?.error
+        || (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setMessage(errorMessage || "An unexpected error occurred while starting the Coding Round.");
     } finally {
       setIsSecuringExam(false);
       setShowPrepModal(false);
@@ -796,7 +758,11 @@ export default function CodingAssessment() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold uppercase text-sky-600 dark:text-sky-400">Coding Assessment</span>
                 <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
-                  {assessmentData.codingDurationMinutes || 45} Minutes
+                    {assessmentData.startedAt && hasDeadlineExpired
+                      ? "Time expired"
+                      : timerEndAt
+                        ? `${String(countdown.hours).padStart(2, "0")}:${String(countdown.minutes).padStart(2, "0")}:${String(countdown.seconds).padStart(2, "0")} remaining`
+                        : `${assessmentData.codingDurationMinutes || 45} minutes`}
                 </span>
               </div>
               <h2 className="mt-2 text-2xl font-extrabold text-slate-950 dark:text-white">{assessmentData.driveName}</h2>
@@ -826,7 +792,7 @@ export default function CodingAssessment() {
                   <Camera className="h-4 w-4 text-emerald-500" /> Web camera and microphone must remain active throughout the Coding Round
                 </li>
                 <li className="flex items-center gap-2.5">
-                  <AlertTriangle className="h-4 w-4 text-amber-500" /> Integrity flags are recorded for recruiter review and do not terminate this assessment
+                  <AlertTriangle className="h-4 w-4 text-amber-500" /> Camera analysis is local; video and integrity events are not recorded or sent
                 </li>
                 <li className="flex items-center gap-2.5">
                   <Code2 className="h-4 w-4 text-sky-500" /> External copy-paste is disabled; internal editor editing works normally
@@ -842,7 +808,11 @@ export default function CodingAssessment() {
                 className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-slate-950 px-6 text-sm font-extrabold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-sky-400 dark:text-slate-950 dark:hover:bg-sky-300"
               >
                 {isSecuringExam ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-                {isSecuringExam ? "Securing Exam..." : "Start Proctored Coding Round"}
+                {isSecuringExam
+                  ? "Securing Exam..."
+                  : assessmentData.startedAt
+                    ? hasDeadlineExpired ? "Resume to submit expired assessment" : "Continue Proctored Coding Round"
+                    : "Start Proctored Coding Round"}
               </button>
             </div>
           </div>
@@ -881,13 +851,13 @@ export default function CodingAssessment() {
     );
   }
 
-  const combinedProctorWarning = [proctoringWarning, faceWarning].filter(Boolean).join(" ") || null;
+  const combinedProctorWarning = faceWarning;
 
   return (
-    <div className="h-screen flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden font-inter text-slate-900 dark:text-white">
+    <div className="h-[100dvh] min-h-[480px] flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden font-inter text-slate-900 dark:text-white">
       <ProctoringConsentDialog open={!hasConsent} onAccept={acceptConsent} onDecline={declineConsent} />
       {/* Header */}
-      <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-white/10 flex items-center justify-between px-4 sm:px-6 shrink-0 shadow-sm z-20 gap-3">
+      <header className="min-h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between px-3 py-2 sm:px-6 shrink-0 shadow-sm z-20 gap-2 sm:gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <img src={logo} alt="Synthora" className="h-8 shrink-0" />
           <div className="h-6 w-px bg-slate-200 dark:bg-white/10 hidden sm:block"></div>
@@ -908,7 +878,7 @@ export default function CodingAssessment() {
         </div>
 
         {/* Small Screen Tab Switcher */}
-        <div className="flex lg:hidden rounded-lg bg-slate-100 p-1 dark:bg-slate-800 text-xs font-bold">
+        <div className="order-3 flex w-full justify-center rounded-lg bg-slate-100 p-1 text-xs font-bold dark:bg-slate-800 lg:order-none lg:w-auto">
           <button
             onClick={() => setMobileTab("question")}
             className={`px-3 py-1.5 rounded-md transition ${mobileTab === "question" ? "bg-white text-sky-600 shadow dark:bg-slate-900 dark:text-sky-400" : "text-slate-500"}`}
@@ -923,7 +893,7 @@ export default function CodingAssessment() {
           </button>
         </div>
 
-        <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+        <div className="order-2 flex items-center gap-2 sm:gap-4 shrink-0 lg:order-none">
           <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 rounded-xl text-slate-800 dark:text-slate-200 font-mono text-xs sm:text-sm font-bold border border-slate-200 dark:border-slate-700">
             <Clock3 className="w-3.5 h-3.5 text-sky-500" />
             {String(countdown.hours).padStart(2, "0")}:{String(countdown.minutes).padStart(2, "0")}:
@@ -933,12 +903,13 @@ export default function CodingAssessment() {
           <ThemeToggle />
 
           <button
+            type="button"
             onClick={() => setShowSubmitConfirm(true)}
             disabled={isSubmitting || isTimeExpired || hasSubmittedRef.current}
-            className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 text-white rounded-xl font-extrabold text-xs sm:text-sm transition-colors shadow-sm disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-sky-400 dark:hover:bg-sky-300 dark:text-slate-950 text-white rounded-xl font-extrabold text-xs sm:px-4 sm:text-sm transition-colors shadow-sm disabled:opacity-50"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>Submit Code</span>
+            <span className="hidden sm:inline">Submit Code</span>
           </button>
         </div>
       </header>
@@ -947,16 +918,13 @@ export default function CodingAssessment() {
       <div className="shrink-0 bg-white dark:bg-slate-900 px-4 py-2 border-b border-slate-200 dark:border-white/10 z-10">
         <ProctoringGuard
           isActive={hasStartedExam && proctorReady}
-          isAnalysisActive={hasStartedExam && isProctorArmed && isDetectionReady}
-          isConnected={isProctoringConnected}
+          isAnalysisActive={hasStartedExam && isDetectionReady}
           isMicReady={isMicReady}
           isCameraReady={isCameraReady}
           hasPermissionError={hasPermissionError}
-          violationCount={violationCount}
           warningMessage={combinedProctorWarning}
         >
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-            <ProctoringReport title={`Coding Round Integrity Flags (${violationCount})`} violations={proctoringViolations} />
             {clipboardNotice && (
               <span className="rounded-lg bg-amber-100 dark:bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-800 dark:text-amber-200">
                 {clipboardNotice}

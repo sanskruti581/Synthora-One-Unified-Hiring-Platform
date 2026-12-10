@@ -86,6 +86,20 @@ export function normalizeCodingQuestionInput(raw, index = 0, driveAllowedLanguag
     cpp: raw?.starterCode?.cpp || DEFAULT_STARTER_CODES.cpp,
   };
 
+  const functionName = String(raw?.functionSignature?.name || "").trim();
+  const returnType = String(raw?.functionSignature?.returnType || "").trim();
+  const parameters = Array.isArray(raw?.functionSignature?.parameters)
+    ? raw.functionSignature.parameters
+        .map((parameter) => ({
+          name: String(parameter?.name || "").trim(),
+          type: String(parameter?.type || "").trim(),
+        }))
+        .filter((parameter) => parameter.name && parameter.type)
+    : [];
+  const functionSignature = functionName
+    ? { name: functionName, returnType, parameters }
+    : { name: "", returnType: "", parameters: [] };
+
   return {
     title,
     slug: slugifyTitle(title, index),
@@ -102,6 +116,7 @@ export function normalizeCodingQuestionInput(raw, index = 0, driveAllowedLanguag
     examples,
     allowedLanguages,
     starterCode,
+    functionSignature,
     testCases,
     marks: Number.isFinite(marks) && marks > 0 ? marks : 10,
     timeLimit,

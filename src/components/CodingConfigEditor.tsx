@@ -32,6 +32,11 @@ export function createEmptyCodingQuestion(allowedLanguages: string[] = ["javascr
     sampleInput: "",
     sampleOutput: "",
     sampleExplanation: "",
+    functionSignature: {
+      name: "",
+      returnType: "",
+      parameters: [],
+    },
     allowedLanguages: [...allowedLanguages],
     marks: 20,
     timeLimit: 2000,
@@ -239,8 +244,8 @@ export default function CodingConfigEditor({
                     </div>
                   </div>
 
-                  <div className="grid gap-4 lg:grid-cols-4">
-                    <label className="grid gap-1.5 lg:col-span-2">
+                  <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <label className="grid min-w-0 gap-1.5 sm:col-span-2 lg:col-span-2">
                       <span className="text-xs font-bold text-synthora-text">Coding Question Title *</span>
                       <input
                         type="text"
@@ -248,16 +253,16 @@ export default function CodingConfigEditor({
                         onChange={(e) => updateQuestion(qIdx, { title: e.target.value })}
                         placeholder="e.g., Valid Parentheses / Subarray Sum"
                         required
-                        className="h-10 rounded-xl border border-synthora-border px-3 text-sm font-semibold text-synthora-text outline-none focus:border-synthora-blue"
+                        className="h-10 w-full min-w-0 rounded-xl border border-synthora-border px-3 text-sm font-semibold text-synthora-text outline-none focus:border-synthora-blue"
                       />
                     </label>
 
-                    <label className="grid gap-1.5">
+                    <label className="grid min-w-0 gap-1.5">
                       <span className="text-xs font-bold text-synthora-text">Difficulty</span>
                       <select
                         value={q.difficulty}
                         onChange={(e) => updateQuestion(qIdx, { difficulty: e.target.value as "Easy" | "Medium" | "Hard" })}
-                        className="h-10 rounded-xl border border-synthora-border bg-white px-3 text-sm font-semibold text-synthora-text outline-none focus:border-synthora-blue"
+                        className="h-10 w-full min-w-0 rounded-xl border border-synthora-border bg-white px-3 text-sm font-semibold text-synthora-text outline-none focus:border-synthora-blue"
                       >
                         <option value="Easy">Easy</option>
                         <option value="Medium">Medium</option>
@@ -265,8 +270,8 @@ export default function CodingConfigEditor({
                       </select>
                     </label>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="grid gap-1.5">
+                    <div className="grid min-w-0 grid-cols-2 gap-2 sm:col-span-2 lg:col-span-1">
+                      <label className="grid min-w-0 gap-1.5">
                         <span className="text-xs font-bold text-synthora-text">Max Marks *</span>
                         <input
                           type="number"
@@ -274,10 +279,10 @@ export default function CodingConfigEditor({
                           value={q.marks}
                           onChange={(e) => updateQuestion(qIdx, { marks: Number(e.target.value) })}
                           required
-                          className="h-10 rounded-xl border border-synthora-border px-3 text-sm font-semibold text-synthora-text outline-none focus:border-synthora-blue"
+                          className="h-10 w-full min-w-0 box-border rounded-xl border border-synthora-border px-2 text-sm font-semibold text-synthora-text outline-none focus:border-synthora-blue"
                         />
                       </label>
-                      <label className="grid gap-1.5">
+                      <label className="grid min-w-0 gap-1.5">
                         <span className="text-xs font-bold text-synthora-text">Time Limit (ms)</span>
                         <input
                           type="number"
@@ -285,7 +290,7 @@ export default function CodingConfigEditor({
                           step="500"
                           value={q.timeLimit}
                           onChange={(e) => updateQuestion(qIdx, { timeLimit: Number(e.target.value) })}
-                          className="h-10 rounded-xl border border-synthora-border px-3 text-sm font-semibold text-synthora-text outline-none focus:border-synthora-blue"
+                          className="h-10 w-full min-w-0 box-border rounded-xl border border-synthora-border px-2 text-sm font-semibold text-synthora-text outline-none focus:border-synthora-blue"
                         />
                       </label>
                     </div>
@@ -314,6 +319,87 @@ export default function CodingConfigEditor({
                         className="rounded-xl border border-synthora-border p-3 text-sm text-synthora-text outline-none focus:border-synthora-blue"
                       />
                     </label>
+                  </div>
+
+                  <div className="rounded-xl border border-synthora-border bg-white p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold uppercase text-synthora-muted">Optional Function Signature</p>
+                        <p className="text-xs text-synthora-muted">Leave all fields blank to keep stdin/stdout starter code.</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => updateQuestion(qIdx, {
+                          functionSignature: {
+                            ...q.functionSignature,
+                            parameters: [...(q.functionSignature?.parameters || []), { name: "", type: "" }],
+                          },
+                        })}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-synthora-border px-3 py-1.5 text-xs font-bold text-synthora-text"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Parameter
+                      </button>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="grid gap-1.5">
+                        <span className="text-xs font-bold text-synthora-text">Function Name</span>
+                        <input
+                          value={q.functionSignature?.name || ""}
+                          onChange={(e) => updateQuestion(qIdx, { functionSignature: { ...q.functionSignature, name: e.target.value } })}
+                          placeholder="e.g. twoSum"
+                          className="h-10 rounded-xl border border-synthora-border px-3 text-sm text-synthora-text"
+                        />
+                      </label>
+                      <label className="grid gap-1.5">
+                        <span className="text-xs font-bold text-synthora-text">Return Type</span>
+                        <input
+                          value={q.functionSignature?.returnType || ""}
+                          onChange={(e) => updateQuestion(qIdx, { functionSignature: { ...q.functionSignature, returnType: e.target.value } })}
+                          placeholder="e.g. int[] or int"
+                          className="h-10 rounded-xl border border-synthora-border px-3 text-sm font-mono text-synthora-text"
+                        />
+                      </label>
+                    </div>
+                    {(q.functionSignature?.parameters || []).map((parameter, parameterIndex) => (
+                      <div key={parameterIndex} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] items-end">
+                        <label className="grid gap-1.5">
+                          <span className="text-xs font-bold text-synthora-text">Parameter Name</span>
+                          <input
+                            value={parameter.name}
+                            onChange={(e) => {
+                              const parameters = [...(q.functionSignature?.parameters || [])];
+                              parameters[parameterIndex] = { ...parameters[parameterIndex], name: e.target.value };
+                              updateQuestion(qIdx, { functionSignature: { ...q.functionSignature, parameters } });
+                            }}
+                            className="h-10 rounded-xl border border-synthora-border px-3 text-sm"
+                          />
+                        </label>
+                        <label className="grid gap-1.5">
+                          <span className="text-xs font-bold text-synthora-text">Parameter Type</span>
+                          <input
+                            value={parameter.type}
+                            onChange={(e) => {
+                              const parameters = [...(q.functionSignature?.parameters || [])];
+                              parameters[parameterIndex] = { ...parameters[parameterIndex], type: e.target.value };
+                              updateQuestion(qIdx, { functionSignature: { ...q.functionSignature, parameters } });
+                            }}
+                            placeholder="e.g. int[]"
+                            className="h-10 rounded-xl border border-synthora-border px-3 text-sm font-mono"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const parameters = (q.functionSignature?.parameters || []).filter((_, idx) => idx !== parameterIndex);
+                            updateQuestion(qIdx, { functionSignature: { ...q.functionSignature, parameters } });
+                          }}
+                          className="mb-1 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-rose-200 text-rose-600"
+                          aria-label="Remove parameter"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
 
                   <div className="grid gap-4 lg:grid-cols-3">

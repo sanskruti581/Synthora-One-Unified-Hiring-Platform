@@ -44,6 +44,27 @@ function hasCodingDeadlineExpired(student, drive, graceMs = 0) {
   return Boolean(deadline && Date.now() > deadline.getTime() + graceMs);
 }
 
+function getCodingAssessmentWindow(student, drive, invitation) {
+  const codingStartedAt = student.codingStartedAt || getCodingResult(student)?.startedAt;
+  const codingDurationMinutes = Number(drive.codingConfig?.timeLimitMinutes || drive.codingDurationMinutes || 45);
+  const sessionEndAt = codingStartedAt
+    ? new Date(new Date(codingStartedAt).getTime() + codingDurationMinutes * 60000)
+    : null;
+  const accessStartsAt = invitation.codingAccessStartsAt || student.codingAccessStartsAt;
+  const accessExpiresAt = invitation.codingAccessExpiresAt || student.codingAccessExpiresAt;
+  const examEndAt = sessionEndAt && accessExpiresAt
+    ? (new Date(accessExpiresAt).getTime() < sessionEndAt.getTime() ? new Date(accessExpiresAt) : sessionEndAt)
+    : sessionEndAt || accessExpiresAt;
+
+  return {
+    codingDurationMinutes,
+    codingStartedAt,
+    examStartAt: accessStartsAt || codingStartedAt,
+    examEndAt,
+    sessionEndAt,
+  };
+}
+
 function getDriveAllowedLanguages(drive) {
   const configured = normalizeAllowedLanguages(drive?.codingConfig?.allowedLanguages);
   return configured.length > 0 ? configured : [...ALLOWED_CODING_LANGUAGES];
@@ -564,7 +585,7 @@ router.get("/assessment/:driveId", requireStudent, async (req, res) => {
   try {
     const context = await loadAuthorizedCodingContext(req, res, req.params.driveId);
     if (!context) return;
-    const { student, drive } = context;
+    const { student, drive, invitation } = context;
 
     const company = await mongoose.model("Company").findById(drive.company);
     const codingResult = getCodingResult(student);
@@ -586,48 +607,8 @@ router.get("/assessment/:driveId", requireStudent, async (req, res) => {
       });
     }
 
-    let needsSave = false;
-    let activeCodingResult = codingResult;
-    if (!activeCodingResult) {
-      activeCodingResult = { roundName: "Coding", status: "In Progress", startedAt: new Date() };
-      student.roundResults.push(activeCodingResult);
-      needsSave = true;
-    } else if (!activeCodingResult.startedAt) {
-      activeCodingResult.startedAt = new Date();
-      needsSave = true;
-    }
-
-    if (normalizeRoundName(student.currentRound) !== "Coding") {
-      student.currentRound = "Coding";
-      needsSave = true;
-    }
-
-    if (student.codingStatus !== "In Progress") {
-      student.codingStatus = "In Progress";
-      needsSave = true;
-    }
-
-    if (!student.codingStartedAt) {
-      student.codingStartedAt = activeCodingResult.startedAt || new Date();
-      needsSave = true;
-    }
-
-    const codingStartedAt = activeCodingResult.startedAt || student.codingStartedAt || new Date();
-    const codingDurationMinutes = Number(drive.codingConfig?.timeLimitMinutes || drive.codingDurationMinutes || 45);
-    const sessionEndAt = new Date(new Date(codingStartedAt).getTime() + codingDurationMinutes * 60000);
-    if (!student.codingExpiresAt || new Date(student.codingExpiresAt).getTime() !== sessionEndAt.getTime()) {
-      student.codingExpiresAt = sessionEndAt;
-      needsSave = true;
-    }
-
-    if (needsSave) {
-      await student.save();
-    }
-
-    const examStartAt = student.codingAccessStartsAt || codingStartedAt;
-    const examEndAt = student.codingAccessExpiresAt && new Date(student.codingAccessExpiresAt).getTime() < sessionEndAt.getTime()
-      ? new Date(student.codingAccessExpiresAt)
-      : sessionEndAt;
+    const { codingDurationMinutes, codingStartedAt, examStartAt, examEndAt, sessionEndAt } =
+      getCodingAssessmentWindow(student, drive, invitation);
 
     res.json({
       studentName: student.name,
@@ -643,14 +624,73 @@ router.get("/assessment/:driveId", requireStudent, async (req, res) => {
       codingStatus: student.codingStatus,
       isCompleted: false,
       currentRound: "Coding",
-      startedAt: new Date(codingStartedAt).toISOString(),
-      examStartAt: new Date(examStartAt).toISOString(),
-      examEndAt: examEndAt.toISOString(),
-      codingExpiresAt: student.codingExpiresAt?.toISOString(),
+      startedAt: codingStartedAt ? new Date(codingStartedAt).toISOString() : undefined,
+      examStartAt: examStartAt ? new Date(examStartAt).toISOString() : undefined,
+      examEndAt: examEndAt ? new Date(examEndAt).toISOString() : undefined,
+      codingExpiresAt: sessionEndAt?.toISOString(),
       savedSolutions: student.codingDrafts?.solutions || [],
     });
   } catch (err) {
     console.error("[coding/assessment] Error:", err);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+router.post("/assessment/:driveId/start", requireStudent, async (req, res) => {
+  try {
+    const context = await loadAuthorizedCodingContext(req, res, req.params.driveId);
+    if (!context) return;
+    const { student, drive, invitation } = context;
+
+    if (student.codingStatus === "Completed" || getCodingResult(student)?.status === "Completed") {
+      return res.status(409).json({ error: "Coding assessment has already been submitted" });
+    }
+
+    let activeCodingResult = getCodingResult(student);
+    if (!activeCodingResult) {
+      activeCodingResult = { roundName: "Coding", status: "In Progress", startedAt: new Date() };
+      student.roundResults.push(activeCodingResult);
+    } else {
+      activeCodingResult.status = "In Progress";
+      activeCodingResult.startedAt = activeCodingResult.startedAt || new Date();
+    }
+
+    student.currentRound = "Coding";
+    student.codingStatus = "In Progress";
+    student.codingStartedAt = student.codingStartedAt || activeCodingResult.startedAt;
+
+    const sessionEndAt = new Date(
+      new Date(student.codingStartedAt).getTime() +
+      Number(drive.codingConfig?.timeLimitMinutes || drive.codingDurationMinutes || 45) * 60000,
+    );
+    student.codingExpiresAt = sessionEndAt;
+    await student.save();
+
+    const { codingDurationMinutes, codingStartedAt, examStartAt, examEndAt } =
+      getCodingAssessmentWindow(student, drive, invitation);
+    res.json({
+      message: "Coding assessment started",
+      studentName: student.name,
+      companyName: (await mongoose.model("Company").findById(drive.company))?.companyName || "Company",
+      driveName: drive.driveName,
+      driveId: drive._id.toString(),
+      examDate: drive.examDate,
+      examTime: drive.examTime,
+      durationMinutes: drive.durationMinutes,
+      codingDurationMinutes,
+      allowedLanguages: getDriveAllowedLanguages(drive),
+      assessmentStatus: student.assessmentStatus,
+      codingStatus: student.codingStatus,
+      isCompleted: false,
+      currentRound: "Coding",
+      startedAt: new Date(codingStartedAt).toISOString(),
+      examStartAt: examStartAt ? new Date(examStartAt).toISOString() : undefined,
+      examEndAt: examEndAt ? new Date(examEndAt).toISOString() : undefined,
+      codingExpiresAt: student.codingExpiresAt.toISOString(),
+      savedSolutions: student.codingDrafts?.solutions || [],
+    });
+  } catch (err) {
+    console.error("[coding/assessment/start] Error:", err);
     res.status(500).json({ error: "Server error" });
   }
 });

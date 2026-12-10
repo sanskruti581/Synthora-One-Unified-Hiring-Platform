@@ -18,6 +18,11 @@ export type CodingQuestion = {
   examples: { input: string; output: string; explanation?: string }[];
   allowedLanguages?: string[];
   starterCode: { javascript?: string; python?: string; java?: string; c?: string; cpp?: string };
+  functionSignature?: {
+    name?: string;
+    returnType?: string;
+    parameters?: { name: string; type: string }[];
+  };
   testCases: { _id?: string; input: string; isHidden?: boolean; weightage?: number }[];
   publicTestCaseCount?: number;
   hiddenTestCaseCount?: number;
@@ -66,7 +71,7 @@ export type CodingAssessmentData = {
   isCompleted?: boolean;
   currentRound: string;
   startedAt?: string;
-  examStartAt: string;
+  examStartAt?: string;
   examEndAt?: string;
   codingExpiresAt?: string;
   savedSolutions?: { questionId: string; language: string; sourceCode: string }[];
@@ -76,6 +81,10 @@ export type CodingAssessmentData = {
 
 export async function getCodingAssessment(driveId: string) {
   return api.get<CodingAssessmentData>(`/coding/assessment/${driveId}`);
+}
+
+export async function startCodingAssessment(driveId: string) {
+  return api.post<CodingAssessmentData & { message: string }>(`/coding/assessment/${driveId}/start`);
 }
 
 export async function getCodingQuestions(driveId: string) {
