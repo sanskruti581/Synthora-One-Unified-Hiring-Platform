@@ -345,7 +345,7 @@ export default function CreateDrive() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="grid gap-6 rounded-2xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur sm:p-7">
+      <form onSubmit={handleSubmit} className="create-drive-form grid gap-6 rounded-2xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur sm:p-7">
         {error ? (
           <div className="flex items-start gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm font-extrabold text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 shadow-sm">
             <AlertCircle className="h-5 w-5 text-rose-600 shrink-0 mt-0.5" />

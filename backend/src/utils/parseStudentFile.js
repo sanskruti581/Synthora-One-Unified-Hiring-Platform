@@ -65,9 +65,9 @@ export function cleanCandidateName(name) {
 export function inferNameFromEmail(email) {
   if (!email || !email.includes("@")) return "";
   const prefix = email.split("@")[0].split("+")[0];
-  const parts = prefix.split(/[._-]/).filter((p) => p.length > 1 && !/^\d+$/.test(p));
+  const parts = prefix.split(/[._-]/).filter((part) => part.length > 1 && !/^\d+$/.test(part));
   if (parts.length >= 1 && parts.length <= 3) {
-    return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(" ");
+    return parts.map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()).join(" ");
   }
   return "";
 }

@@ -370,14 +370,14 @@ export default function DriveDetails() {
 
   return (
     <DashboardLayout title={drive.driveName} subtitle="Monitor invitations, assessment progress, scores, and final result downloads.">
-      <div className="grid gap-6">
+      <div className="grid min-w-0 gap-6">
         {message ? (
-          <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm font-bold text-sky-700">
+          <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm font-bold text-sky-700 dark:border-sky-400/20 dark:bg-sky-400/10 dark:text-sky-200">
             {message}
           </div>
         ) : null}
 
-        <section className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur">
+        <section className="min-w-0 rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur dark:border-white/10 dark:bg-slate-900/90">
           <div className="grid gap-4 lg:grid-cols-3">
             <Detail label="Job Role" value={drive.jobRole} />
             {drive.driveType ? <Detail label="Drive Type" value={drive.driveType} /> : null}
@@ -464,15 +464,15 @@ export default function DriveDetails() {
             {drive.rounds.map((roundName) => {
               const result = simulationPreview.stats.roundStatistics[roundName];
               const title = drive.roundDefinitions?.find((round) => round.name === roundName)?.displayName || roundName;
-              return <article key={roundName} className="rounded-xl border border-amber-200 bg-white p-4">
-                <h3 className="font-extrabold text-slate-800">{title}</h3>
+              return <article key={roundName} className="rounded-xl border border-amber-200 bg-white p-4 dark:border-amber-400/20 dark:bg-slate-900">
+                <h3 className="font-extrabold text-slate-800 dark:text-white">{title}</h3>
                 <p className="mt-2 text-sm text-emerald-700">Passed: {result?.passed ?? 0} ({result?.passPercentage ?? 0}%)</p>
                 <p className="text-sm text-rose-700">Failed: {result?.failed ?? 0} ({result?.failurePercentage ?? 0}%)</p>
                 <p className="text-sm text-slate-600">Attempted: {result?.attempted ?? 0}</p>
               </article>;
             })}
           </div>
-          <div className="mt-4 overflow-x-auto rounded-xl border border-amber-200 bg-white">
+          <div className="mt-4 max-w-full overflow-x-auto rounded-xl border border-amber-200 bg-white dark:border-amber-400/20 dark:bg-slate-900">
             <table className="min-w-[950px] w-full text-left text-sm">
               <thead className="bg-amber-100/70 text-xs uppercase text-slate-600"><tr><th className="px-3 py-2">Student</th><th className="px-3 py-2">Aptitude (cutoff 15/30)</th><th className="px-3 py-2">Coding (cutoff 25/50)</th><th className="px-3 py-2">Interview (cutoff 5/10)</th><th className="px-3 py-2">Simulated Final</th><th className="px-3 py-2">Answers</th></tr></thead>
               <tbody className="divide-y divide-amber-100">
@@ -485,7 +485,7 @@ export default function DriveDetails() {
                     })}
                     <td className="px-3 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${student.finalStatus === "Pass" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>Simulated {student.finalStatus}</span></td>
                     <td className="px-3 py-3"><details><summary className="cursor-pointer font-bold text-synthora-blue">View sample answers</summary><div className="mt-2 max-h-96 min-w-[500px] space-y-3 overflow-auto text-xs">
-                      {student.rounds.map((round) => <section key={round.roundName} className="rounded-lg bg-slate-50 p-3"><h4 className="mb-2 font-extrabold">{round.roundName} — simulated answers</h4>{round.answers.map((answer, answerIndex) => <article key={answerIndex} className="mb-2 border-b border-slate-200 pb-2 last:border-0">
+                      {student.rounds.map((round) => <section key={round.roundName} className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800"><h4 className="mb-2 font-extrabold">{round.roundName} — simulated answers</h4>{round.answers.map((answer, answerIndex) => <article key={answerIndex} className="mb-2 border-b border-slate-200 pb-2 last:border-0 dark:border-white/10">
                         {typeof answer.questionNumber === "number" ? <><p><b>Q{String(answer.questionNumber)}.</b> {String(answer.question || "")}</p><p>Chosen: {String(answer.selectedAnswer || "")} · Key: {String(answer.correctAnswer || "")} · {answer.isCorrect ? "Correct" : "Incorrect"}</p></> : <><p><b>{String(answer.question || "")}</b></p><pre className="mt-1 whitespace-pre-wrap">{String(answer.sourceCode || answer.submittedAnswer || "")}</pre>{answer.executionStatus ? <p>{String(answer.executionStatus)}</p> : null}</>}
                       </article>)}</section>)}
                     </div></details></td>
@@ -496,15 +496,15 @@ export default function DriveDetails() {
           </div>
         </section> : null}
 
-        <section className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-sm">
+        <section className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-sm dark:border-white/10 dark:bg-slate-900/90">
           <h2 className="text-lg font-extrabold text-synthora-text">Round Results</h2>
           <div className="mt-4 grid gap-3 md:grid-cols-3">
             {drive.rounds.map((roundName) => {
               const result = stats.roundStatistics?.[roundName] || { passed: 0, failed: 0, pending: students.length, passPercentage: 0, failurePercentage: 0 };
               const evaluated = result.passed + result.failed;
               const label = drive.roundDefinitions?.find((round) => round.name === roundName)?.displayName || roundName;
-              return <article key={roundName} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <h3 className="font-extrabold text-slate-800">{label}</h3>
+              return <article key={roundName} className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-white/10 dark:bg-slate-800">
+                <h3 className="font-extrabold text-slate-800 dark:text-white">{label}</h3>
                 {evaluated ? <><p className="mt-2 text-sm text-emerald-700">Passed: {result.passed} ({result.passPercentage}%)</p><p className="text-sm text-rose-700">Failed: {result.failed} ({result.failurePercentage}%)</p></> : <p className="mt-2 text-sm font-semibold text-slate-600">Not submitted</p>}
                 {result.pending > 0 ? <p className="text-sm text-slate-500">Awaiting scores: {result.pending}</p> : null}
               </article>;
@@ -514,7 +514,7 @@ export default function DriveDetails() {
 
         <ProctoringTimeline assessmentId={driveId} />
 
-        <section className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur">
+        <section className="min-w-0 rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_18px_50px_rgba(15,23,42,.07)] backdrop-blur dark:border-white/10 dark:bg-slate-900/90">
           <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
             <div>
               <h2 className="text-lg font-extrabold text-synthora-text">Students</h2>
@@ -539,6 +539,9 @@ export default function DriveDetails() {
           </div>
 
           <div className="mt-5 overflow-x-auto rounded-xl border border-synthora-border">
+            <p className="border-b border-synthora-border bg-blue-50/70 px-4 py-2 text-xs font-semibold text-synthora-muted dark:bg-white/5 dark:text-slate-300 lg:hidden">
+              Swipe horizontally to view all scores and recruiter actions.
+            </p>
             <table className="min-w-[1650px] w-full text-left text-sm">
               <thead className="bg-blue-50/80 text-xs uppercase text-synthora-muted">
                 <tr>
@@ -560,9 +563,9 @@ export default function DriveDetails() {
                   <th className="px-4 py-3 font-extrabold">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-synthora-border bg-white">
+              <tbody className="divide-y divide-synthora-border bg-white dark:divide-white/10 dark:bg-slate-900">
                 {visibleStudents.map((student) => (
-                  <tr key={student._id} className="transition hover:bg-blue-50/50">
+                  <tr key={student._id} className="transition hover:bg-blue-50/50 dark:hover:bg-white/5">
                     {/* Student info */}
                     <td className="px-4 py-3">
                       <p className="font-bold text-synthora-text">{student.studentName || "Student"}</p>
@@ -730,15 +733,18 @@ export default function DriveDetails() {
                         >
                           Enter / Verify Score
                         </button>
-                        {student.codingEmailStatus === "failed" && student.codingRoundStatus !== "Qualified" && student.codingStatus !== "Completed" ? (
+                        {["failed", "sending"].includes(student.codingEmailStatus || "") && student.codingRoundStatus !== "Qualified" && student.codingStatus !== "Completed" ? (
                           <button
                             type="button"
                             onClick={() => handleCodingInviteRetry(student)}
                             disabled={invitingStudentId === student._id}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 transition hover:bg-amber-100 disabled:opacity-60"
                           >
-                            Retry Coding Invitation
+                            {student.codingEmailStatus === "sending" ? "Check Coding Invitation" : "Retry Coding Invitation"}
                           </button>
+                        ) : null}
+                        {student.codingEmailError ? (
+                          <span className="max-w-56 text-xs text-rose-600" role="status">{student.codingEmailError}</span>
                         ) : null}
                         {student.technicalAssessmentEmailStatus === "failed" && student.technicalAssessmentStatus !== "Completed" ? (
                           <button
@@ -857,7 +863,7 @@ export default function DriveDetails() {
 
       {studentHistory ? (
         <div className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
-          <section className="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl">
+          <section className="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-slate-900">
             <div className="flex items-start justify-between gap-4">
               <div><h3 className="text-lg font-extrabold text-synthora-text">Assessment History</h3><p className="mt-1 text-sm text-synthora-muted">{studentHistory.student.name} · {studentHistory.student.email}</p><p className="text-xs text-synthora-muted">{studentHistory.drive.driveName} · {studentHistory.drive.examDate}</p></div>
               <button type="button" onClick={() => setStudentHistory(null)} aria-label="Close" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
@@ -865,14 +871,14 @@ export default function DriveDetails() {
             <div className="grid gap-3 sm:grid-cols-2">
               {(studentHistory.student.roundResults || []).map((round) => (
                 <article key={round.roundName} className="rounded-xl border border-slate-200 p-4">
-                  <div className="flex items-start justify-between gap-2"><h4 className="font-extrabold text-slate-800">{round.roundName}</h4><span className="text-xs font-bold text-slate-500">{round.status}</span></div>
+                  <div className="flex items-start justify-between gap-2"><h4 className="font-extrabold text-slate-800 dark:text-white">{round.roundName}</h4><span className="text-xs font-bold text-slate-500 dark:text-slate-400">{round.status}</span></div>
                   <p className="mt-2 text-sm">Score: {round.score == null ? "Not submitted" : `${round.score}/${round.maxScore ?? "?"}`}</p>
                   <p className="text-xs text-slate-500">Evaluation: {round.evaluationStatus || "Not evaluated"}{round.verifiedAt ? ` · Verified ${formatDateTime(round.verifiedAt)}` : ""}</p>
-                  {round.submission && Object.keys(round.submission as object).length > 0 ? <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-slate-50 p-2 text-[11px]">{JSON.stringify(round.submission, null, 2)}</pre> : <p className="mt-2 text-xs text-slate-400">No submitted answers recorded.</p>}
+                  {round.submission && Object.keys(round.submission as object).length > 0 ? <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-slate-50 p-2 text-[11px] dark:bg-slate-800">{JSON.stringify(round.submission, null, 2)}</pre> : <p className="mt-2 text-xs text-slate-400">No submitted answers recorded.</p>}
                 </article>
               ))}
             </div>
-            <div className="rounded-xl bg-slate-50 p-4 text-sm"><p><b>Final selection:</b> {studentHistory.student.finalSelectionStatus === "Pending" ? "Not final" : studentHistory.student.finalSelectionStatus || "Not final"}</p><p><b>Assessment result:</b> {studentHistory.student.result === "Pending" ? "Not determined" : studentHistory.student.result || "Not determined"}</p></div>
+            <div className="rounded-xl bg-slate-50 p-4 text-sm dark:bg-slate-800"><p><b>Final selection:</b> {studentHistory.student.finalSelectionStatus === "Pending" ? "Not final" : studentHistory.student.finalSelectionStatus || "Not final"}</p><p><b>Assessment result:</b> {studentHistory.student.result === "Pending" ? "Not determined" : studentHistory.student.result || "Not determined"}</p></div>
             <div className="flex justify-end gap-2"><button type="button" onClick={() => void downloadDriveStudentReport(driveId, studentHistory.student._id, studentHistory.student.name)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700">Download Student PDF</button><button type="button" onClick={() => setStudentHistory(null)} className="rounded-xl bg-synthora-blue px-4 py-2 text-sm font-bold text-white">Close</button></div>
           </section>
         </div>
@@ -880,7 +886,7 @@ export default function DriveDetails() {
 
       {resultStudent && drive ? (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
-          <form onSubmit={handleVerifyResult} className="w-full max-w-md space-y-4 rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl">
+          <form onSubmit={handleVerifyResult} className="w-full max-w-md space-y-4 rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-slate-900">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h3 className="text-lg font-extrabold text-synthora-text">Record verified result</h3>
@@ -890,7 +896,7 @@ export default function DriveDetails() {
             </div>
             <label className="grid gap-1.5 text-sm font-bold text-synthora-text">
               Assessment round
-              <select value={resultRound} onChange={(event) => setResultRound(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3">
+              <select value={resultRound} onChange={(event) => setResultRound(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 dark:border-white/10 dark:bg-slate-800 dark:text-white">
                 {drive.rounds.filter((round) => ["Aptitude", "Coding", "Technical Oral"].includes(round)).map((round) => (
                   <option key={round} value={round}>{drive.roundDefinitions?.find((definition) => definition.name === round)?.displayName || round}</option>
                 ))}
@@ -930,7 +936,7 @@ export default function DriveDetails() {
 
       {showCodingModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl space-y-4">
+          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl space-y-4 dark:border-white/10 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-synthora-border pb-3">
               <div>
                 <h3 className="text-lg font-extrabold text-synthora-text">Edit Coding Round Configuration</h3>
@@ -988,7 +994,7 @@ export default function DriveDetails() {
 
       {showScheduleModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-synthora-border bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-slate-900">
             <div className="flex items-center justify-between pb-4 border-b border-synthora-border">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-synthora-blue">
@@ -1024,7 +1030,7 @@ export default function DriveDetails() {
                   value={editExamDate}
                   onChange={(e) => setEditExamDate(e.target.value)}
                   required
-                  className="w-full h-11 rounded-xl border border-synthora-border bg-white px-3.5 text-sm font-bold text-synthora-text outline-none focus:border-synthora-blue focus:ring-2 focus:ring-synthora-blue/20"
+                  className="w-full h-11 rounded-xl border border-synthora-border bg-white px-3.5 text-sm font-bold text-synthora-text outline-none focus:border-synthora-blue focus:ring-2 focus:ring-synthora-blue/20 dark:border-white/10 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
@@ -1037,7 +1043,7 @@ export default function DriveDetails() {
                   value={editExamTime}
                   onChange={(e) => setEditExamTime(e.target.value)}
                   required
-                  className="w-full h-11 rounded-xl border border-synthora-border bg-white px-3.5 text-sm font-bold text-synthora-text outline-none focus:border-synthora-blue focus:ring-2 focus:ring-synthora-blue/20"
+                  className="w-full h-11 rounded-xl border border-synthora-border bg-white px-3.5 text-sm font-bold text-synthora-text outline-none focus:border-synthora-blue focus:ring-2 focus:ring-synthora-blue/20 dark:border-white/10 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
@@ -1049,7 +1055,7 @@ export default function DriveDetails() {
                   type="time"
                   value={editExamEndTime}
                   onChange={(e) => setEditExamEndTime(e.target.value)}
-                  className="w-full h-11 rounded-xl border border-synthora-border bg-white px-3.5 text-sm font-bold text-synthora-text outline-none focus:border-synthora-blue focus:ring-2 focus:ring-synthora-blue/20"
+                  className="w-full h-11 rounded-xl border border-synthora-border bg-white px-3.5 text-sm font-bold text-synthora-text outline-none focus:border-synthora-blue focus:ring-2 focus:ring-synthora-blue/20 dark:border-white/10 dark:bg-slate-800 dark:text-white"
                 />
                 <span className="text-[11px] text-synthora-muted mt-1 block">
                   Candidates can start anytime between Start and End times.
@@ -1066,7 +1072,7 @@ export default function DriveDetails() {
                   value={editDurationMinutes}
                   onChange={(e) => setEditDurationMinutes(e.target.value)}
                   required
-                  className="w-full h-11 rounded-xl border border-synthora-border bg-white px-3.5 text-sm font-bold text-synthora-text outline-none focus:border-synthora-blue focus:ring-2 focus:ring-synthora-blue/20"
+                  className="w-full h-11 rounded-xl border border-synthora-border bg-white px-3.5 text-sm font-bold text-synthora-text outline-none focus:border-synthora-blue focus:ring-2 focus:ring-synthora-blue/20 dark:border-white/10 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
@@ -1114,9 +1120,9 @@ export default function DriveDetails() {
 
 function Detail({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl bg-blue-50/70 p-4">
-      <p className="text-xs font-extrabold uppercase text-synthora-muted">{label}</p>
-      <p className="mt-1 break-words text-sm font-bold text-synthora-text">{value}</p>
+    <div className="rounded-xl bg-blue-50/70 p-4 dark:bg-white/5">
+      <p className="text-xs font-extrabold uppercase text-synthora-muted dark:text-slate-400">{label}</p>
+      <p className="mt-1 break-words text-sm font-bold text-synthora-text dark:text-white">{value}</p>
     </div>
   );
 }
@@ -1229,9 +1235,9 @@ function getTechnicalStatusClass(status?: string) {
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_14px_35px_rgba(15,23,42,.06)]">
-      <p className="text-2xl font-extrabold text-synthora-text">{value}</p>
-      <p className="mt-1 text-sm font-semibold text-synthora-muted">{label}</p>
+    <div className="rounded-xl border border-synthora-border bg-white/95 p-5 shadow-[0_14px_35px_rgba(15,23,42,.06)] dark:border-white/10 dark:bg-slate-900/90">
+      <p className="text-2xl font-extrabold text-synthora-text dark:text-white">{value}</p>
+      <p className="mt-1 text-sm font-semibold text-synthora-muted dark:text-slate-300">{label}</p>
     </div>
   );
 }

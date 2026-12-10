@@ -30,7 +30,7 @@ export async function loginUser(payload: LoginPayload) {
 }
 
 export async function getCompanyProfile() {
-  return api.get<{ companyName: string; email: string; username?: string; industry?: string; companyType?: string; accountStatus?: string; website: string }>("/companies/me");
+  return api.get<{ companyName: string; hrName: string; email: string; username?: string; industry?: string; companyType?: string; accountStatus?: string; website: string }>("/companies/me");
 }
 
 export async function activateStudentInvitation(token: string) {

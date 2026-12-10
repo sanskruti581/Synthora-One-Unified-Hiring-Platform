@@ -21,6 +21,11 @@ export type CodingQuestionInput = {
   sampleInput: string;
   sampleOutput: string;
   sampleExplanation: string;
+  functionSignature: {
+    name: string;
+    returnType: string;
+    parameters: { name: string; type: string }[];
+  };
   allowedLanguages: string[];
   marks: number;
   timeLimit: number;
@@ -214,6 +219,8 @@ export type DriveStudent = {
   notSelectedEmailStatus?: string;
   codingEmailSent?: boolean;
   codingEmailStatus?: string;
+  codingEmailAttemptedAt?: string;
+  codingEmailError?: string;
   hrEmailSent?: boolean;
   hrEmailStatus?: string;
   codingScore?: number | null;
@@ -333,7 +340,7 @@ export async function downloadDriveStudentReport(driveId: string, studentId: str
   document.body.appendChild(link);
   link.click();
   link.remove();
-  window.URL.revokeObjectURL(url);
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
 }
 
 export async function downloadDriveFile(driveId: string, type: "jd" | "students-file" | "qualified" | "results" | "excel" | "report", filename: string) {
@@ -347,7 +354,7 @@ export async function downloadDriveFile(driveId: string, type: "jd" | "students-
   document.body.appendChild(link);
   link.click();
   link.remove();
-  window.URL.revokeObjectURL(url);
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
 }
 
 export type UpdateDriveSchedulePayload = {

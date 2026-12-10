@@ -14,7 +14,7 @@ type AuthLayoutProps = {
 
 export default function AuthLayout({ eyebrow, title, description, children }: AuthLayoutProps) {
   return (
-    <main className="min-h-screen bg-synthora-radial px-5 py-6 font-inter text-slate-950 transition dark:bg-none dark:bg-slate-950 dark:text-white sm:px-8">
+    <main className="min-h-screen bg-synthora-radial px-4 py-5 font-inter text-slate-950 transition dark:bg-none dark:bg-slate-950 dark:text-white sm:px-8 sm:py-6">
       <div className="mx-auto flex max-w-6xl items-center justify-between">
         <Link to="/" className="inline-flex items-center gap-3 text-sm font-bold text-slate-800 dark:text-white">
           <img src={logo} alt="" className="h-10 w-10" />
@@ -32,14 +32,14 @@ export default function AuthLayout({ eyebrow, title, description, children }: Au
         </div>
       </div>
 
-      <section className="mx-auto grid min-h-[calc(100vh-96px)] max-w-6xl items-center gap-10 py-10 lg:grid-cols-[0.9fr_1.1fr]">
+      <section className="mx-auto grid min-h-[calc(100vh-96px)] min-w-0 max-w-6xl items-center gap-6 py-6 sm:gap-10 sm:py-10 lg:grid-cols-[0.9fr_1.1fr]">
         <motion.div initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
           <p className="mb-4 text-sm font-extrabold uppercase tracking-[0.18em] text-sky-600 dark:text-sky-300">{eyebrow}</p>
           <h1 className="max-w-xl text-4xl font-extrabold leading-tight text-slate-950 dark:text-white md:text-5xl">{title}</h1>
           <p className="mt-5 max-w-xl text-base leading-8 text-slate-600 dark:text-slate-300">{description}</p>
-          <div className="mt-8 grid max-w-xl grid-cols-3 gap-3">
+          <div className="mt-8 grid max-w-xl grid-cols-3 gap-2 sm:gap-3">
             {["Company setup", "Drive scheduling", "Student access"].map((item) => (
-              <div key={item} className="rounded-2xl border border-slate-200 bg-white/80 p-5 text-base font-semibold text-slate-700 shadow-sm backdrop-blur dark:border-white/10 dark:bg-white/10 dark:text-slate-200">
+              <div key={item} className="rounded-2xl border border-slate-200 bg-white/80 p-2 text-center text-xs font-semibold text-slate-700 shadow-sm backdrop-blur dark:border-white/10 dark:bg-white/10 dark:text-slate-200 sm:p-5 sm:text-base">
                 {item}
               </div>
             ))}
@@ -50,7 +50,7 @@ export default function AuthLayout({ eyebrow, title, description, children }: Au
           initial={{ opacity: 0, y: 22, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.5, delay: 0.05 }}
-          className="rounded-3xl border border-white/70 bg-white/[0.88] p-5 shadow-glass backdrop-blur-2xl dark:border-white/10 dark:bg-white/10 sm:p-8"
+          className="min-w-0 rounded-3xl border border-white/70 bg-white/[0.88] p-4 shadow-glass backdrop-blur-2xl dark:border-white/10 dark:bg-white/10 sm:p-8"
         >
           {children}
         </motion.div>
