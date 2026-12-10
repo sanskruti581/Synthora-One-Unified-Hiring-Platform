@@ -12,8 +12,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { getAssessment, saveAssessmentAnswers, startAssessmentForDrive, submitAssessment, type AssessmentData } from "../../services/studentService";
-import { useRoundProctoring } from "../../hooks/useRoundProctoring";
-import { useTabFocusMonitor } from "../../hooks/useTabFocusMonitor";
 import { useFaceDetection } from "../../hooks/useFaceDetection";
 import { useProctoringConsent } from "../../hooks/useProctoringConsent";
 import ProctoringConsentDialog from "../../components/ProctoringConsentDialog";
@@ -42,19 +40,8 @@ function formatTimer(ms: number): string {
 }
 
 async function fetchAptitudeQuestions(driveId: string): Promise<AptitudeQuestion[]> {
-  try {
-    const response = await api.get<{ questions: AptitudeQuestion[] }>(`/students/assessment/${driveId}/questions`);
-    return response.data.questions || [];
-  } catch {
-    // Fallback to demo questions if API not available
-    return [
-      { id: "demo_q1", question: "If a number is increased by 20% and then decreased by 20%, what is the net change?", options: ["No change", "4% decrease", "4% increase", "2% decrease"], marks: 20, category: "Quantitative" },
-      { id: "demo_q2", question: "A train covers 180 km in 3 hours. What is its average speed?", options: ["45 km/h", "50 km/h", "60 km/h", "75 km/h"], marks: 20, category: "Quantitative" },
-      { id: "demo_q3", question: "Choose the next term: 2, 6, 12, 20, 30, ?", options: ["40", "42", "44", "48"], marks: 20, category: "Logical Reasoning" },
-      { id: "demo_q4", question: "If 8 workers finish a task in 12 days, how many days will 6 workers take at the same rate?", options: ["14", "16", "18", "20"], marks: 20, category: "Quantitative" },
-      { id: "demo_q5", question: "Which word is closest in meaning to 'efficient'?", options: ["Wasteful", "Productive", "Slow", "Careless"], marks: 20, category: "Verbal" },
-    ];
-  }
+  const response = await api.get<{ questions: AptitudeQuestion[] }>(`/students/assessment/${driveId}/questions`);
+  return response.data.questions || [];
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -77,8 +64,6 @@ export default function Assessment() {
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [isSecuringExam, setIsSecuringExam] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
-  const [isDemoMode] = useState(Boolean(typeof window !== "undefined" && !window.localStorage.getItem("synthora-token")));
-
   // Camera
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraStatus, setCameraStatus] = useState<"idle" | "requesting" | "active" | "denied" | "unavailable">("idle");
@@ -91,7 +76,6 @@ export default function Assessment() {
   const [showWarning, setShowWarning] = useState(false);
 
   // Proctoring
-  const [isProctorArmed, setIsProctorArmed] = useState(false);
 
   // Submission result
   const [completionMessage, setCompletionMessage] = useState("");
@@ -103,7 +87,7 @@ export default function Assessment() {
   // ── Derived ─────────────────────────────────────────────────────────────────
   const currentQuestion = questions[currentIndex];
   const answeredCount = Object.keys(answers).filter(id => answers[id]).length;
-  const canStartExam = Boolean(assessment?.canStartAssessment || assessment?.assessmentStatus === "Started") || isDemoMode;
+  const canStartExam = Boolean(assessment?.canStartAssessment || assessment?.assessmentStatus === "Started");
 
   // ── Camera Management ────────────────────────────────────────────────────────
   const stopCamera = useCallback(() => {
@@ -227,6 +211,7 @@ export default function Assessment() {
     setLoadingQuestions(true);
     fetchAptitudeQuestions(driveId)
       .then(setQuestions)
+      .catch(() => setMessage("Unable to load assessment questions. Please refresh and try again."))
       .finally(() => setLoadingQuestions(false));
   }, [hasStartedExam, driveId, questions.length]);
 
@@ -256,77 +241,35 @@ export default function Assessment() {
     };
   }, [aptitudeExpiresAt, hasStartedExam]);
 
-  // ── Proctoring arm ───────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!hasStartedExam) {
-      setIsProctorArmed(false);
-      return;
-    }
-    const timeout = window.setTimeout(() => setIsProctorArmed(true), 3000);
-    return () => window.clearTimeout(timeout);
-  }, [hasStartedExam]);
-
-  const {
-    violationCount: aptViolationCount,
-    isConnected: isProctoringConnected,
-    warningMessage: proctorWarning,
-    violations: proctoringViolations,
-    recordViolation,
-  } = useRoundProctoring({
-    round: "Aptitude",
-    isActive: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
-    isDemoMode,
-    stream: cameraStream,
-  });
-
   const { warning: faceWarning, isDetectionReady } = useFaceDetection({
     stream: cameraStream,
-    isEnabled: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
-    onFlag: (eventType, metadata) => {
-      void recordViolation(eventType, `${eventType.replace(/_/g, " ").toLowerCase()} detected during Aptitude assessment.`, metadata);
-    },
+    isEnabled: hasStartedExam && !hasSubmittedRef.current,
   });
-  const proctorStatusMessage = [proctorWarning, faceWarning].filter(Boolean).join(" ") || null;
+  const proctorStatusMessage = faceWarning;
+  const [showProctorStatus, setShowProctorStatus] = useState(Boolean(proctorStatusMessage));
 
-  useTabFocusMonitor({
-    isActive: hasStartedExam && isProctorArmed && !hasSubmittedRef.current,
-    onViolation: (reason, details) => {
-      void recordViolation(details?.eventType ?? "tab-switch", reason, details?.metadata);
-    },
-  });
-
-  // ── Fullscreen & shortcut violations ────────────────────────────────────────
   useEffect(() => {
-    if (!hasStartedExam || !isProctorArmed) return;
+    if (!proctorStatusMessage) {
+      setShowProctorStatus(false);
+      return;
+    }
+    setShowProctorStatus(true);
+    const timeout = window.setTimeout(() => setShowProctorStatus(false), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [proctorStatusMessage]);
 
-    const handleFullscreenChange = () => {
-      if (!document.fullscreenElement) {
-        void recordViolation("fullscreen", "Fullscreen mode exited during Aptitude assessment.");
-      }
-    };
-
+  useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
 
-    const handleKeydown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && ["c", "v", "x"].includes(e.key.toLowerCase())) {
-        const eventType = e.key.toLowerCase() === "c" ? "COPY_ACTION" : e.key.toLowerCase() === "v" ? "PASTE_ACTION" : "CUT_ACTION";
-        void recordViolation(eventType, `${eventType.replace("_ACTION", "").toLowerCase()} keyboard shortcut during Aptitude assessment.`);
-      }
-    };
-
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
-    document.addEventListener("keydown", handleKeydown);
     window.addEventListener("beforeunload", handleBeforeUnload);
 
     return () => {
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
-      document.removeEventListener("keydown", handleKeydown);
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
-  }, [hasStartedExam, isProctorArmed, recordViolation]);
+  }, []);
 
   // ── Auto-save answers ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -344,7 +287,7 @@ export default function Assessment() {
   const submitNow = useCallback(async (reason?: string) => {
     if (hasSubmittedRef.current) return;
     // Manual submission is only allowed after every question has an answer.
-    // Timed expiry submits the saved work; integrity flags never trigger submission.
+    // Timed expiry submits the saved work; camera analysis does not affect submission.
     if (!reason && (!questions.length || questions.some((question) => !answers[question.id]))) {
       setMessage("Answer every question before submitting the assessment.");
       return;
@@ -361,7 +304,13 @@ export default function Assessment() {
 
       // Submit — backend calculates score server-side
       const response = await submitAssessment(0, answers);
-      setCompletionMessage(response.data.message || "Your assessment has been submitted successfully. Please check your registered email for recruitment updates.");
+      const result = response.data;
+      const invitationMessage = result.nextRound === "Coding" && result.codingEmailSent === false
+        ? result.codingEmailStatus === "sending"
+          ? " Your coding invitation is being processed; please check your email shortly."
+          : " Your aptitude result was recorded, but the coding invitation email could not be sent. Please contact the hiring team."
+        : "";
+      setCompletionMessage(`${result.message || "Your assessment has been submitted successfully. Please check your registered email for recruitment updates."}${invitationMessage}`);
     } catch {
       hasSubmittedRef.current = false;
       setIsSubmitting(false);
@@ -391,7 +340,7 @@ export default function Assessment() {
 
     try {
       const stream = await requestCamera();
-      if (!stream && !isDemoMode) {
+      if (!stream) {
         setMessage("Camera and microphone access are required before starting this proctored assessment. Please allow browser permissions and try again.");
         setIsSecuringExam(false);
         return;
@@ -667,10 +616,7 @@ export default function Assessment() {
                cameraStatus === "requesting" ? "Starting Camera" : "Camera Off"}
             </p>
             <p className="flex items-center justify-between gap-2 border-t border-slate-700 px-3 py-2 text-[10px] font-semibold text-slate-300">
-              <span>{hasStartedExam && isProctorArmed && isDetectionReady ? "Live analysis active · video not recorded" : "Camera analysis starting or unavailable"}</span>
-              <span className={isProctoringConnected ? "text-emerald-400" : "text-amber-300"}>
-                {isProctoringConnected ? "Event connection online" : "Event connection unavailable"}
-              </span>
+              <span>{hasStartedExam && isDetectionReady ? "Local camera analysis active · video not recorded" : "Camera analysis starting or unavailable"}</span>
             </p>
           </div>
 
@@ -702,19 +648,12 @@ export default function Assessment() {
             </div>
           </div>
 
-          {/* Recruiter-review integrity flags */}
-          {(proctoringViolations.length > 0 || aptViolationCount > 0) && (
-            <div className="mt-5 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3">
-              <p className="text-xs font-bold text-amber-400">Integrity flags: {aptViolationCount}</p>
-              {proctorStatusMessage && <p className="mt-1 text-[11px] text-amber-300">{proctorStatusMessage}</p>}
-            </div>
-          )}
         </aside>
 
         {/* ── Question Panel ───────────────────────────────────────────────── */}
         <section className="flex-1 overflow-y-auto p-6 lg:p-8">
-          {proctorStatusMessage && (
-            <div className="mb-4 rounded-xl border border-amber-400/40 bg-amber-400/15 px-4 py-3 text-sm font-bold text-amber-200">
+          {showProctorStatus && proctorStatusMessage && (
+            <div className="fixed right-4 top-20 z-[80] max-w-md rounded-xl border border-amber-400/40 bg-slate-900/95 px-4 py-3 text-sm font-bold text-amber-200 shadow-xl">
               <AlertTriangle className="inline h-4 w-4 mr-1.5" />
               {proctorStatusMessage}
             </div>

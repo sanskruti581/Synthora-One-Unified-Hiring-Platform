@@ -54,9 +54,10 @@ const invitationSchema = new mongoose.Schema(
     codingEmailSent: { type: Boolean, default: false },
     codingEmailStatus: {
       type: String,
-      enum: ["sent", "failed", "smtp_not_configured"],
+      enum: ["sent", "failed", "sending", "smtp_not_configured"],
       default: "smtp_not_configured",
     },
+    codingEmailAttemptedAt: Date,
     codingEmailError: String,
     technicalOralScore: { type: Number, default: null },
     technicalOralStatus: { type: String, default: "Not Started" },

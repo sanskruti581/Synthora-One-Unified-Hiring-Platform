@@ -160,9 +160,10 @@ const studentSchema = new mongoose.Schema(
     codingEmailSent: { type: Boolean, default: false },
     codingEmailStatus: {
       type: String,
-      enum: ["sent", "failed", "smtp_not_configured"],
+      enum: ["sent", "failed", "sending", "smtp_not_configured"],
       default: "smtp_not_configured",
     },
+    codingEmailAttemptedAt: Date,
     codingEmailError: String,
     technicalOralStartedAt: { type: Date },
     technicalOralExpiresAt: { type: Date },

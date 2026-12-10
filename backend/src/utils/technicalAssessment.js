@@ -5,9 +5,11 @@ import {
 } from "./mailer.js";
 import Company from "../models/Company.js";
 import Invitation from "../models/Invitation.js";
+import Student from "../models/Student.js";
 
 export const TECHNICAL_ACCESS_WINDOW_MS = 4 * 60 * 60 * 1000;
 export const HR_ACCESS_WINDOW_MS = 4 * 60 * 60 * 1000;
+const CODING_EMAIL_ATTEMPT_LEASE_MS = 2 * 60 * 1000;
 
 export async function promoteStudentToCodingAssessment({ student, drive, company, invitation, forceResendEmail = false }) {
   if (!student || !drive) return null;
@@ -21,52 +23,112 @@ export async function promoteStudentToCodingAssessment({ student, drive, company
   if (student.codingStatus === "Completed") {
     return { student, invitation: inv, alreadyPromoted: true };
   }
+  if (student.codingEmailSent || inv.codingEmailSent) {
+    student.codingEmailSent = true;
+    student.codingEmailStatus = "sent";
+    inv.codingEmailSent = true;
+    inv.codingEmailStatus = "sent";
+    await student.save();
+    await inv.save();
+    return { student, invitation: inv, alreadyPromoted: true };
+  }
 
   const now = new Date();
-  const windowHours = Number(drive.codingWindowDurationHours || 6);
-  const expiresAt = new Date(now.getTime() + windowHours * 60 * 60 * 1000);
+  const priorStart = student.codingAccessStartsAt || inv.codingAccessStartsAt;
+  const priorExpiry = student.codingAccessExpiresAt || inv.codingAccessExpiresAt;
+  const windowExpired = priorExpiry && new Date(priorExpiry).getTime() <= now.getTime();
+  const renewExpiredWindow = forceResendEmail && windowExpired;
+  const accessStartsAt = priorStart && !renewExpiredWindow ? new Date(priorStart) : now;
+  const accessExpiresAt = priorExpiry && !renewExpiredWindow
+    ? new Date(priorExpiry)
+    : new Date(now.getTime() + Number(drive.codingWindowDurationHours || 6) * 60 * 60 * 1000);
   const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/+$/, "");
   const assessmentLink = `${clientUrl}/invite/${inv.token}`;
 
   student.currentRound = "Coding";
   student.codingStatus = "Active";
-  student.codingInvitedAt = now;
-  student.codingAccessStartsAt = now;
-  student.codingAccessExpiresAt = expiresAt;
+  student.codingInvitedAt = student.codingInvitedAt || now;
+  student.codingAccessStartsAt = accessStartsAt;
+  student.codingAccessExpiresAt = accessExpiresAt;
   inv.currentRound = "Coding";
   inv.codingStatus = "Active";
-  inv.codingInvitedAt = now;
-  inv.codingAccessStartsAt = now;
-  inv.codingAccessExpiresAt = expiresAt;
-  inv.expiresAt = expiresAt;
+  inv.codingInvitedAt = inv.codingInvitedAt || student.codingInvitedAt;
+  inv.codingAccessStartsAt = accessStartsAt;
+  inv.codingAccessExpiresAt = accessExpiresAt;
+  inv.expiresAt = accessExpiresAt;
 
-  if (forceResendEmail || !student.codingEmailSent) {
-    try {
-      const mailResult = await sendCodingAssessmentInvitationEmail({
-        to: student.email,
-        studentName: student.name,
-        companyName: comp?.companyName || "the hiring team",
-        driveName: drive.driveName,
-        jobRole: drive.jobRole,
-        accessStartsAt: now,
-        accessExpiresAt: expiresAt,
-        assessmentLink,
-      });
-      student.codingEmailStatus = mailResult.status;
-      student.codingEmailSent = mailResult.status === "sent";
-      student.codingEmailError = undefined;
-      inv.codingEmailStatus = mailResult.status;
-      inv.codingEmailSent = mailResult.status === "sent";
-      inv.codingEmailError = undefined;
-    } catch (error) {
-      console.error(`Failed to send coding assessment invitation email to ${student.email}:`, error?.message || error);
-      student.codingEmailStatus = "failed";
-      student.codingEmailSent = false;
-      student.codingEmailError = error?.message || "Failed to send email";
-      inv.codingEmailStatus = "failed";
-      inv.codingEmailSent = false;
-      inv.codingEmailError = error?.message || "Failed to send email";
+  await student.save();
+  await inv.save();
+  const leaseExpiredBefore = new Date(now.getTime() - CODING_EMAIL_ATTEMPT_LEASE_MS);
+  const claimedStudent = await Student.findOneAndUpdate(
+    {
+      _id: student._id,
+      codingEmailSent: { $ne: true },
+      $or: [
+        { codingEmailStatus: { $ne: "sending" } },
+        { codingEmailAttemptedAt: { $lte: leaseExpiredBefore } },
+        { codingEmailAttemptedAt: { $exists: false } },
+      ],
+    },
+    {
+      $set: {
+        codingEmailStatus: "sending",
+        codingEmailAttemptedAt: now,
+      },
+      $unset: { codingEmailError: 1 },
+    },
+    { new: true },
+  );
+
+  if (!claimedStudent) {
+    const latestStudent = await Student.findById(student._id).select("codingEmailSent codingEmailStatus codingEmailAttemptedAt codingEmailError");
+    if (latestStudent) {
+      student.codingEmailSent = latestStudent.codingEmailSent;
+      student.codingEmailStatus = latestStudent.codingEmailStatus;
+      student.codingEmailAttemptedAt = latestStudent.codingEmailAttemptedAt;
+      student.codingEmailError = latestStudent.codingEmailError;
+      inv.codingEmailSent = latestStudent.codingEmailSent;
+      inv.codingEmailStatus = latestStudent.codingEmailStatus;
+      inv.codingEmailAttemptedAt = latestStudent.codingEmailAttemptedAt;
+      inv.codingEmailError = latestStudent.codingEmailError;
     }
+    return { student, invitation: inv, alreadyPromoted: true };
+  }
+
+  student.codingEmailStatus = "sending";
+  student.codingEmailAttemptedAt = now;
+  student.codingEmailError = undefined;
+  inv.codingEmailSent = false;
+  inv.codingEmailStatus = "sending";
+  inv.codingEmailAttemptedAt = now;
+  inv.codingEmailError = undefined;
+  await inv.save();
+
+  try {
+    const mailResult = await sendCodingAssessmentInvitationEmail({
+      to: student.email,
+      studentName: student.name,
+      companyName: comp?.companyName || "the hiring team",
+      driveName: drive.driveName,
+      jobRole: drive.jobRole,
+      accessStartsAt,
+      accessExpiresAt,
+      assessmentLink,
+    });
+    student.codingEmailStatus = mailResult.status;
+    student.codingEmailSent = mailResult.status === "sent";
+    student.codingEmailError = undefined;
+    inv.codingEmailStatus = mailResult.status;
+    inv.codingEmailSent = mailResult.status === "sent";
+    inv.codingEmailError = undefined;
+  } catch (error) {
+    console.error(`Failed to send coding assessment invitation email to ${student.email}:`, error?.message || error);
+    student.codingEmailStatus = "failed";
+    student.codingEmailSent = false;
+    student.codingEmailError = error?.message || "Failed to send email";
+    inv.codingEmailStatus = "failed";
+    inv.codingEmailSent = false;
+    inv.codingEmailError = error?.message || "Failed to send email";
   }
 
   await student.save();

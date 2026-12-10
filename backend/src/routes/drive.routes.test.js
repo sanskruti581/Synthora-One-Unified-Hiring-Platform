@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateAssessmentWindow } from "./drive.routes.js";
+import { parseAptitudeCutoff, validateAssessmentWindow } from "./drive.routes.js";
+
+test("accepts an aptitude cutoff of zero and rejects missing or out-of-range values", () => {
+  assert.equal(parseAptitudeCutoff(0), 0);
+  assert.equal(parseAptitudeCutoff("0"), 0);
+  assert.equal(parseAptitudeCutoff(undefined), null);
+  assert.equal(parseAptitudeCutoff(""), null);
+  assert.equal(parseAptitudeCutoff(-1), null);
+  assert.equal(parseAptitudeCutoff(101), null);
+});
 
 test("validates optional end time and overnight scheduling in the configured time zone", () => {
   assert.equal(validateAssessmentWindow({

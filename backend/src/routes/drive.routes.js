@@ -98,6 +98,15 @@ export function validateAssessmentWindow({ examDate, examTime, examEndTime, dura
   return null;
 }
 
+export function parseAptitudeCutoff(value) {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
+    return null;
+  }
+
+  const cutoff = Number(value);
+  return Number.isFinite(cutoff) && cutoff >= 0 && cutoff <= 100 ? cutoff : null;
+}
+
 function toPublicDrive(drive) {
   const data = drive.toObject();
 
@@ -359,8 +368,14 @@ router.post(
         return res.status(404).json({ message: "Company account not found" });
       }
 
-      if (!req.body.driveName || !req.body.jobRole || !req.body.examDate || !req.body.examTime || !req.body.examEndTime || !req.body.durationMinutes || !req.body.aptitudeCutoff) {
+      if (!req.body.driveName || !req.body.jobRole || !req.body.examDate || !req.body.examTime || !req.body.examEndTime || !req.body.durationMinutes ||
+          req.body.aptitudeCutoff === undefined || req.body.aptitudeCutoff === null || String(req.body.aptitudeCutoff).trim() === "") {
         return res.status(400).json({ message: "All hiring drive fields are required" });
+      }
+
+      const aptitudeCutoff = parseAptitudeCutoff(req.body.aptitudeCutoff);
+      if (aptitudeCutoff === null) {
+        return res.status(400).json({ message: "Aptitude cutoff must be a number between 0 and 100." });
       }
 
       const scheduleError = validateAssessmentWindow({
@@ -498,7 +513,7 @@ router.post(
         examEndTime: String(req.body.examEndTime).trim(),
         durationMinutes: Number(req.body.durationMinutes),
         rounds: normalizedRounds,
-        aptitudeCutoff: Number(req.body.aptitudeCutoff),
+        aptitudeCutoff,
         codingCutoff,
         codingDurationMinutes: codingTimeLimitMinutes,
         codingConfig: {
@@ -747,6 +762,8 @@ router.get("/:driveId", requireCompany, async (req, res) => {
       codingPassed: typeof student.codingScore === "number" ? student.codingScore >= Number(drive.codingCutoff ?? 0) : null,
       codingEmailSent: invitation?.codingEmailSent ?? student.codingEmailSent ?? false,
       codingEmailStatus: invitation?.codingEmailStatus ?? student.codingEmailStatus ?? "smtp_not_configured",
+      codingEmailAttemptedAt: invitation?.codingEmailAttemptedAt ?? student.codingEmailAttemptedAt,
+      codingEmailError: invitation?.codingEmailError ?? student.codingEmailError,
       hrEmailSent: invitation?.hrEmailSent ?? student.hrEmailSent ?? false,
       hrEmailStatus: invitation?.hrEmailStatus ?? student.hrEmailStatus ?? "smtp_not_configured",
       // Technical oral results
@@ -885,8 +902,14 @@ router.post("/:driveId/coding/:studentId/invite", requireCompany, async (req, re
     if (student.codingStatus === "Completed") {
       return res.status(400).json({ message: "Coding round is already completed for this candidate" });
     }
-    if (student.codingEmailSent && req.body?.forceResend !== true) {
-      return res.status(409).json({ message: "Coding invitation has already been sent." });
+    if (student.codingEmailSent) {
+      return res.json({
+        message: "Coding invitation email was already accepted by the provider.",
+        codingEmailStatus: student.codingEmailStatus,
+        codingEmailSent: true,
+        codingAccessStartsAt: student.codingAccessStartsAt,
+        codingAccessExpiresAt: student.codingAccessExpiresAt,
+      });
     }
 
     const invitation = await Invitation.findOne({ student: student._id, drive: drive._id });
@@ -898,16 +921,26 @@ router.post("/:driveId/coding/:studentId/invite", requireCompany, async (req, re
       invitation,
       forceResendEmail: req.body?.forceResend === true,
     });
+    if (student.codingEmailStatus === "sending") {
+      return res.status(202).json({
+        message: "Coding invitation email delivery is already in progress.",
+        codingEmailStatus: student.codingEmailStatus,
+        codingEmailSent: false,
+      });
+    }
     if (!student.codingEmailSent) {
       return res.status(502).json({
         message: "Coding access was not enabled because the invitation email could not be sent.",
         codingEmailStatus: student.codingEmailStatus,
+        codingEmailError: student.codingEmailError,
       });
     }
     return res.json({
       message: "Coding invitation email accepted by the provider.",
       codingEmailStatus: student.codingEmailStatus,
       codingEmailSent: student.codingEmailSent,
+      codingAccessStartsAt: student.codingAccessStartsAt,
+      codingAccessExpiresAt: student.codingAccessExpiresAt,
     });
   } catch (error) {
     console.error("Coding invitation resend failed:", error);

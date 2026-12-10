@@ -172,7 +172,7 @@ function getAptitudePercentage(score, maxScore) {
   return Math.round((numericScore / numericMax) * 100);
 }
 
-function isAptitudeScoreQualified(score, maxScore, cutoff) {
+export function isAptitudeScoreQualified(score, maxScore, cutoff) {
   return getAptitudePercentage(score, maxScore) >= Number(cutoff || 0);
 }
 
@@ -399,6 +399,16 @@ async function completeOralInterview({ interview, studentId }) {
       invitation.technicalAssessmentStatus = "Completed";
       invitation.currentRound = "Technical Oral";
       await invitation.save();
+    }
+
+    if (nextRound === "HR") {
+      await promoteStudentToHRAssessment({
+        student,
+        drive,
+        company: await Company.findById(drive.company),
+        invitation,
+      });
+      await Promise.all([student.save(), invitation ? invitation.save() : Promise.resolve()]);
     }
   }
 
@@ -1504,6 +1514,14 @@ router.post("/assessment/complete", requireStudent, async (req, res) => {
 
     return res.json({
       message: "Your assessment has been submitted successfully. Please check your registered email for recruitment updates.",
+      ...(nextRound === "Coding" ? {
+        nextRound,
+        codingEmailStatus: student.codingEmailStatus,
+        codingEmailSent: student.codingEmailSent,
+        codingEmailError: student.codingEmailError,
+        codingAccessStartsAt: student.codingAccessStartsAt,
+        codingAccessExpiresAt: student.codingAccessExpiresAt,
+      } : {}),
     });
   } else {
     student.assessmentStatus = "Completed";
