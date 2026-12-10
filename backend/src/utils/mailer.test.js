@@ -82,6 +82,38 @@ test("rejects a recipient when the email provider rejects delivery", async () =>
   });
 });
 
+test("retries Brevo pre-header overflow and reports acceptance after recovery", async () => {
+  await withBrevoEnvironment(async () => {
+    let attempts = 0;
+    globalThis.fetch = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          ok: false,
+          status: 503,
+          text: async () => "upstream connect error or disconnect/reset before headers. reset reason: overflow",
+        };
+      }
+      return { ok: true, status: 201, text: async () => '{"messageId":"accepted"}' };
+    };
+
+    const result = await sendStudentInvitationEmail({
+      to: "alex@example.com",
+      studentName: "Candidate",
+      companyName: "Synthora",
+      driveName: "Test Drive",
+      jobRole: "Engineer",
+      examDate: "2026-12-01",
+      examTime: "10:00",
+      durationMinutes: 60,
+      activationLink: "https://example.com/invite/test",
+    });
+
+    assert.equal(result.status, "sent");
+    assert.equal(attempts, 2);
+  });
+});
+
 test("does not claim delivery when email configuration is missing", async () => {
   await withBrevoEnvironment(async () => {
     delete process.env.BREVO_API_KEY;

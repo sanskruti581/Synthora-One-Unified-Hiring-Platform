@@ -114,6 +114,12 @@ function assertValidRecipient(to) {
   }
 }
 
+const BREVO_OVERFLOW_RETRIES = 2;
+
+function delay(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
 async function sendConfiguredEmail(message) {
   if (isBrevoSelected()) {
     const apiKey = process.env.BREVO_API_KEY?.trim();
@@ -130,16 +136,29 @@ async function sendConfiguredEmail(message) {
       ...(message.headers ? { headers: message.headers } : {}),
     };
 
-    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: {
-        "api-key": apiKey || "",
-        "accept": "application/json",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    const responseBody = await response.text();
+    let response;
+    let responseBody = "";
+    for (let attempt = 0; ; attempt += 1) {
+      response = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: {
+          "api-key": apiKey || "",
+          "accept": "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      responseBody = await response.text();
+
+      const isPreHeaderOverflow =
+        response.status === 503 &&
+        /upstream connect error|disconnect\/reset before headers/i.test(responseBody) &&
+        /reset reason:\s*overflow/i.test(responseBody);
+      if (!isPreHeaderOverflow || attempt >= BREVO_OVERFLOW_RETRIES) break;
+
+      await delay(500 * (2 ** attempt));
+    }
+
     if (!response.ok) {
       throw new Error(`Brevo API returned HTTP ${response.status}: ${responseBody}`);
     }
