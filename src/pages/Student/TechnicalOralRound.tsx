@@ -17,8 +17,6 @@ import {
 } from "lucide-react";
 import ThemeToggle from "../../components/ThemeToggle";
 import { useFaceDetection } from "../../hooks/useFaceDetection";
-import { useTabFocusMonitor } from "../../hooks/useTabFocusMonitor";
-import { useRoundProctoring } from "../../hooks/useRoundProctoring";
 import { useProctoringConsent } from "../../hooks/useProctoringConsent";
 import { useSpeechTranscription } from "../../hooks/useSpeechTranscription";
 import ProctoringConsentDialog from "../../components/ProctoringConsentDialog";
@@ -82,8 +80,6 @@ export default function TechnicalOralRound() {
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
-  const [hasEnteredFullscreen, setHasEnteredFullscreen] = useState(Boolean(document.fullscreenElement));
-  const [isProctorArmed, setIsProctorArmed] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -218,58 +214,27 @@ export default function TechnicalOralRound() {
     const handleFullscreenState = () => {
       const active = Boolean(document.fullscreenElement);
       setIsFullscreen(active);
-      if (active) setHasEnteredFullscreen(true);
     };
     document.addEventListener("fullscreenchange", handleFullscreenState);
     return () => document.removeEventListener("fullscreenchange", handleFullscreenState);
   }, []);
 
-  useEffect(() => {
-    const timeout = window.setTimeout(() => setIsProctorArmed(true), 2500);
-    return () => window.clearTimeout(timeout);
-  }, []);
-
-  // Integrity events are recorded for recruiter review only.
-  const {
-    violationCount,
-    isConnected: isProctoringConnected,
-    warningMessage: proctorWarning,
-    recordViolation,
-  } = useRoundProctoring({
-    round: "Technical Oral",
-    isActive: !isInitializing && !isFinished && hasEnteredFullscreen && isProctorArmed,
-    isDemoMode,
-    stream: cameraStream,
-  });
-
   const { warning: faceWarning, isDetectionReady } = useFaceDetection({
     stream: cameraStream,
-    isEnabled: !isFinished && isFullscreen && isProctorArmed,
-    onFlag: (eventType, metadata) => {
-      void recordViolation(eventType, `${eventType.replace(/_/g, " ").toLowerCase()} detected during Technical Oral.`, metadata);
-    },
+    isEnabled: !isFinished && isFullscreen,
   });
-  const combinedProctorWarning = [proctorWarning, faceWarning].filter(Boolean).join(" ") || null;
-
-  useTabFocusMonitor({
-    isActive: !isInitializing && !isFinished && hasEnteredFullscreen && isProctorArmed,
-    onViolation: (reason, details) => {
-      void recordViolation(details?.eventType ?? "tab-switch", reason, {
-        source: "oral-tab-focus",
-        ...details?.metadata,
-      });
-    },
-  });
+  const combinedProctorWarning = faceWarning;
+  const [showProctorWarning, setShowProctorWarning] = useState(false);
 
   useEffect(() => {
-    const handleFullscreenExit = () => {
-      if (!document.fullscreenElement && hasEnteredFullscreen && isProctorArmed && !isFinished) {
-        void recordViolation("fullscreen", "Fullscreen mode was exited during the Technical Oral Round.");
-      }
-    };
-    document.addEventListener("fullscreenchange", handleFullscreenExit);
-    return () => document.removeEventListener("fullscreenchange", handleFullscreenExit);
-  }, [hasEnteredFullscreen, isFinished, isProctorArmed, recordViolation]);
+    if (!combinedProctorWarning) {
+      setShowProctorWarning(false);
+      return;
+    }
+    setShowProctorWarning(true);
+    const timeout = window.setTimeout(() => setShowProctorWarning(false), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [combinedProctorWarning]);
 
   // Submit Answer
   const handleAnswerSubmit = useCallback(async () => {
@@ -475,15 +440,15 @@ export default function TechnicalOralRound() {
             <div className="flex items-center justify-between mb-3">
               <span className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <Camera className="h-4 w-4 text-sky-500" />
-                Live Proctoring Feed
+                Local Camera Analysis
               </span>
               <span className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                isDetectionReady && isFullscreen && isProctorArmed
+                isDetectionReady && isFullscreen
                   ? "bg-emerald-500/10 text-emerald-500"
                   : "bg-slate-500/10 text-slate-500"
               }`}>
-                <span className={`h-2 w-2 rounded-full ${isDetectionReady && isFullscreen && isProctorArmed ? "animate-pulse bg-emerald-500" : "bg-slate-500"}`} />
-                {isDetectionReady && isFullscreen && isProctorArmed ? "Live analysis · no video recording" : "Analysis starting or unavailable"}
+                <span className={`h-2 w-2 rounded-full ${isDetectionReady && isFullscreen ? "animate-pulse bg-emerald-500" : "bg-slate-500"}`} />
+                {isDetectionReady && isFullscreen ? "Local analysis · no video recording" : "Analysis starting or unavailable"}
               </span>
             </div>
 
@@ -511,23 +476,13 @@ export default function TechnicalOralRound() {
               </div>
             </div>
 
-            <p className="mt-2 text-right text-[11px] font-semibold text-slate-400">
-              Event connection: <span className={isProctoringConnected ? "text-emerald-500" : "text-amber-500"}>{isProctoringConnected ? "online" : "unavailable"}</span>
-            </p>
-
-            {combinedProctorWarning ? (
-              <div role="status" className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-2.5 text-xs font-semibold text-amber-500">
+            {showProctorWarning && combinedProctorWarning ? (
+              <div role="status" className="fixed right-4 top-20 z-[80] flex max-w-md items-start gap-2 rounded-xl border border-amber-500/20 bg-slate-900/95 p-3 text-xs font-semibold text-amber-400 shadow-xl">
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>{combinedProctorWarning}</span>
               </div>
             ) : null}
 
-            <p className="mt-2 text-right text-[11px] font-bold text-slate-400">
-              Integrity flags (Technical):{" "}
-              <span className={violationCount > 0 ? "text-amber-500" : "text-emerald-500"}>
-                {violationCount}
-              </span>
-            </p>
           </div>
 
           <div className="rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 p-5 text-xs text-slate-600 dark:text-slate-300">
@@ -539,7 +494,7 @@ export default function TechnicalOralRound() {
               <li>Questions adapt dynamically to your resume, skills, projects, and role requirements.</li>
               <li>Each question has a <strong>90-second</strong> timer.</li>
               <li>Click <strong>Start Speaking</strong> for live voice transcription, or review/edit below.</li>
-              <li>Integrity flags are logged for recruiter review and do not terminate your assessment.</li>
+              <li>Camera analysis runs locally for assessment guidance; video and integrity events are not recorded or sent.</li>
             </ul>
           </div>
         </section>

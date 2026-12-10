@@ -145,7 +145,7 @@ export default function ActivateInvitation() {
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  Tab switches & cut/copy are logged
+                  Tab switches and clipboard activity are not recorded
                 </li>
               </ul>
             </div>

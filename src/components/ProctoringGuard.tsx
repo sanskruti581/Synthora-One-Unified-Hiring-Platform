@@ -1,14 +1,12 @@
-import { AlertTriangle, Mic, ShieldCheck, Video, Wifi, WifiOff } from "lucide-react";
-import type { ReactNode } from "react";
+import { AlertTriangle, Mic, ShieldCheck, Video } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 
 interface ProctoringGuardProps {
   isActive: boolean;
   isMicReady: boolean;
   isCameraReady: boolean;
   isAnalysisActive: boolean;
-  isConnected: boolean;
   hasPermissionError: boolean;
-  violationCount: number;
   warningMessage: string | null;
   children: ReactNode;
 }
@@ -18,12 +16,19 @@ export function ProctoringGuard({
   isMicReady,
   isCameraReady,
   isAnalysisActive,
-  isConnected,
   hasPermissionError,
-  violationCount,
   warningMessage,
   children,
 }: ProctoringGuardProps) {
+  const [visibleWarning, setVisibleWarning] = useState<string | null>(warningMessage);
+
+  useEffect(() => {
+    setVisibleWarning(warningMessage);
+    if (!warningMessage) return;
+    const timeout = window.setTimeout(() => setVisibleWarning(null), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [warningMessage]);
+
   if (!isActive) {
     return <>{children}</>;
   }
@@ -35,8 +40,8 @@ export function ProctoringGuard({
           <ShieldCheck className="h-4 w-4" />
           <span>{isAnalysisActive ? "Live camera analysis active" : "Camera analysis starting"}</span>
         </div>
-        <div className="flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-sky-300">
-          <span>{violationCount} flag{violationCount === 1 ? "" : "s"} logged</span>
+        <div className="text-xs uppercase tracking-[0.12em] text-sky-300">
+          <span>Local analysis only</span>
         </div>
       </div>
 
@@ -45,21 +50,20 @@ export function ProctoringGuard({
           <Video className="h-4 w-4 text-sky-500" />
           Video is analyzed locally; continuous video is not recorded.
         </span>
-        <span className={`flex items-center gap-1.5 font-semibold ${isConnected ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-300"}`}>
-          {isConnected ? <Wifi className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
-          {isConnected ? "Event connection online" : "Event connection unavailable"}
+        <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+          No events or snapshots are sent
         </span>
       </div>
 
-      {(hasPermissionError || warningMessage) ? (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200">
+      {(hasPermissionError || visibleWarning) ? (
+        <div className="fixed right-4 top-20 z-[80] max-w-md rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-700 shadow-xl dark:border-amber-400/20 dark:bg-slate-900 dark:text-amber-200">
           {hasPermissionError ? (
             <div className="flex items-start gap-2">
               <Mic className="mt-0.5 h-4 w-4" />
               <span>Microphone access is required before the assessment can continue.</span>
             </div>
           ) : null}
-          {warningMessage ? (
+          {visibleWarning ? (
             <div className="mt-2 flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4" />
               <span>{warningMessage}</span>
@@ -78,8 +82,8 @@ export function ProctoringGuard({
           <span>{isCameraReady ? "Camera ready" : "Camera pending"}</span>
         </div>
         <div className="flex items-center gap-2">
-          <Wifi className="h-4 w-4 text-slate-400" />
-          <span>Browser events monitored</span>
+          <ShieldCheck className="h-4 w-4 text-slate-400" />
+          <span>Integrity event logging disabled</span>
         </div>
       </div>
 

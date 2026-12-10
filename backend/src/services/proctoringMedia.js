@@ -10,19 +10,6 @@ function getBucket() {
   return new mongoose.mongo.GridFSBucket(db, { bucketName: BUCKET_NAME });
 }
 
-export function saveProctoringSnapshot(file, eventId) {
-  return new Promise((resolve, reject) => {
-    const bucket = getBucket();
-    const uploadStream = bucket.openUploadStream(`${eventId}-${Date.now()}`, {
-      contentType: file.mimetype,
-      metadata: { eventId: String(eventId) },
-    });
-    uploadStream.on("error", reject);
-    uploadStream.on("finish", () => resolve(uploadStream.id));
-    uploadStream.end(file.buffer);
-  });
-}
-
 export async function deleteProctoringSnapshot(snapshotId) {
   await getBucket().delete(new mongoose.Types.ObjectId(snapshotId));
 }

@@ -22,19 +22,18 @@ export default function ProctoringConsentDialog({ open, onAccept, onDecline }: P
             <Camera className="h-6 w-6" />
           </div>
           <div>
-            <h2 id="proctoring-consent-title" className="text-xl font-extrabold">Assessment camera and integrity notice</h2>
+            <h2 id="proctoring-consent-title" className="text-xl font-extrabold">Assessment camera notice</h2>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Please review before enabling your camera.</p>
           </div>
         </div>
         <ul className="mt-5 space-y-3 text-sm leading-6 text-slate-700 dark:text-slate-200">
           <li>• Your camera is used only while this assessment is active. Video analysis runs in your browser; continuous video is not uploaded.</li>
-          <li>• High-severity flags may include a still image, stored in the platform’s private MongoDB storage for 90 days. Event and recruiter-review records are retained for up to one year.</li>
-          <li>• Flags assist recruiter review only. They do not automatically reject candidates or make hiring decisions.</li>
+          <li>• Camera frames are analyzed locally for assessment guidance. Video, snapshots, and integrity events are not recorded or sent to the platform.</li>
           <li>• The camera and microphone indicators show when device access is active. You can leave instead of consenting.</li>
         </ul>
         <p className="mt-4 flex items-start gap-2 rounded-xl bg-sky-50 p-3 text-xs leading-5 text-sky-900 dark:bg-sky-500/10 dark:text-sky-100">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-          Face visibility, additional faces, lighting, head direction, phone/person detections, browser focus, and clipboard activity may be logged for human review. Detector results can be wrong and require human review.
+          Camera and microphone access indicators show when device access is active. No proctoring flags or snapshots are collected.
         </p>
         <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <button type="button" onClick={onDecline} className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:text-slate-200 dark:hover:bg-white/5">

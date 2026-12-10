@@ -4,17 +4,6 @@ export type AssessmentRoundName = "Aptitude" | "Coding" | "Technical Oral" | "HR
 export type ProctoringSeverity = "low" | "medium" | "high";
 export type ProctoringReviewStatus = "pending" | "reviewed" | "dismissed";
 
-export interface ProctoringEventPayload {
-  round?: AssessmentRoundName;
-  eventType: string;
-  severity?: ProctoringSeverity;
-  confidence?: number;
-  message: string;
-  metadata?: Record<string, unknown>;
-  occurredAt?: string;
-  snapshot?: Blob;
-}
-
 export interface ProctoringEvent {
   _id: string;
   candidateId: string;
@@ -29,29 +18,14 @@ export interface ProctoringEvent {
   occurredAt: string;
   snapshotUrl: string | null;
   status: ProctoringReviewStatus;
-  reviewedBy?: string | null;
+  reviewedBy?: string | {
+    _id?: string;
+    hrName?: string;
+    companyName?: string;
+    email?: string;
+  } | null;
   reviewNotes: string;
   metadata: Record<string, unknown>;
-}
-
-export interface ProctoringEventResponse {
-  message: string;
-  deduplicated?: boolean;
-  actionTaken?: "logged";
-  event?: ProctoringEvent;
-}
-
-export interface RoundProctoringStatusResponse {
-  round: string;
-  eventCount: number;
-  recentEvents: Array<{
-    _id: string;
-    eventType: string;
-    message: string;
-    occurredAt: string;
-    roundViolationCount: number;
-    actionTaken: string;
-  }>;
 }
 
 export interface ProctoringReport {
@@ -59,35 +33,6 @@ export interface ProctoringReport {
   driveName: string;
   summary: Record<string, number>;
   events: ProctoringEvent[];
-}
-
-export interface ProctoringConfig {
-  faceMissingTime: number;
-  lookingAwayTime: number;
-  candidateMissingTime: number;
-  brightnessThreshold: number;
-  phoneConfidence: number;
-  personConfidence: number;
-  multipleFaceThreshold: number;
-  detectionIntervalMs: number;
-  snapshotRetentionDays: number;
-  eventRetentionDays: number;
-}
-
-export async function getProctoringConfig() {
-  return api.get<ProctoringConfig>("/proctoring/config");
-}
-
-export async function getRoundProctoringStatus(round: AssessmentRoundName) {
-  return api.get<RoundProctoringStatusResponse>(`/proctoring/status/${encodeURIComponent(round)}`);
-}
-
-export async function logProctoringEvent(payload: ProctoringEventPayload) {
-  const { snapshot, ...event } = payload;
-  const formData = new FormData();
-  formData.append("event", JSON.stringify(event));
-  if (snapshot) formData.append("snapshot", snapshot, "proctoring-snapshot.jpg");
-  return api.post<ProctoringEventResponse>("/proctoring/event", formData);
 }
 
 export async function getProctoringReport(assessmentId: string) {
